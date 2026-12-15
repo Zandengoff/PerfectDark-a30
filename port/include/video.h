@@ -81,5 +81,8 @@ void videoFreeCachedTexture(const void *texptr);
 void videoFreeCachedTextures(const void *start, const void *end);
 
 void videoShutdown(void);
+#ifdef PLATFORM_MIYOO
+void videoCaptureBlur(u8 *dst, s32 w, s32 h);
+#endif
 
 #endif

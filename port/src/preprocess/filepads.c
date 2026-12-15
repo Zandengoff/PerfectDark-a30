@@ -258,13 +258,21 @@ static u32 convertPadsFile(u8 *dst, u8 *src)
 	// Pads
 	dstpos = convertPads(dst, dstpos, src, sizeof(struct n64_header), num_pads);
 
+	// every section 8-aligned: host structs are read with ldm/ldrd on 32-bit ARM (TEST2's bus error in
+	// setupPrepareCover: the covers started 2 bytes off after the waygroups)
+	dstpos = ALIGN8(dstpos);
+
 	// Waypoints
 	host_header->ptr_waypoints = (dstpos);
 	dstpos = convertWayPoints(dst, dstpos, src, PD_BE32(n64_header->ptr_waypoints));
 
+	dstpos = ALIGN8(dstpos);
+
 	// Waygroups
 	host_header->ptr_waygroups = (dstpos);
 	dstpos = convertWayGroups(dst, dstpos, src, PD_BE32(n64_header->ptr_waygroups));
+
+	dstpos = ALIGN8(dstpos);
 
 	// Cover
 	host_header->ptr_cover = (dstpos);

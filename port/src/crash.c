@@ -164,7 +164,12 @@ static long __stdcall crashHandler(PEXCEPTION_POINTERS exinfo)
 #include <dlfcn.h>
 #include <sys/fcntl.h>
 
+#ifdef PLATFORM_MIYOO
+#include "kit/savestate.h"
+static struct sigaction prevSigAction SAVESTATE_EXCLUDE; // points into libc/ld.so: this run's, never a state's
+#else
 static struct sigaction prevSigAction;
+#endif
 
 static s32 crashIsDebuggerPresent(void)
 {
@@ -288,7 +293,8 @@ static void crashHandler(s32 sig, siginfo_t *siginfo, void *ctx)
 #endif
 	}
 
-	sysLogPrintf(LOG_ERROR, "FATAL: Crashed: PC=%p SIGNAL=%d", pc, sig);
+	sysLogPrintf(LOG_ERROR, "FATAL: Crashed: PC=%p SIGNAL=%d ADDR=%p", pc, sig,
+	             siginfo ? siginfo->si_addr : NULL);
 
 	fflush(stderr);
 	fflush(stdout);
@@ -318,6 +324,7 @@ void crashInit(void)
 	sigaction(SIGABRT, &sigact, &prevSigAction);
 	sigaction(SIGBUS,  &sigact, &prevSigAction);
 	sigaction(SIGILL,  &sigact, &prevSigAction);
+	sigaction(SIGFPE,  &sigact, &prevSigAction);
 	g_CrashEnabled = 1;
 #endif
 }
@@ -336,6 +343,7 @@ void crashShutdown(void)
 	sigaction(SIGABRT, &prevSigAction, NULL);
 	sigaction(SIGBUS,  &prevSigAction, NULL);
 	sigaction(SIGILL,  &prevSigAction, NULL);
+	sigaction(SIGFPE,  &prevSigAction, NULL);
 #endif
 	g_CrashEnabled = 0;
 }

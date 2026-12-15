@@ -961,6 +961,13 @@ void eyespyProcessInput(bool allowbuttons)
 		// Update theta
 		g_Vars.currentplayer->eyespy->theta += c1stickx * 0.0625f * g_Vars.lvupdate60freal;
 
+		// The loops below spin forever on inf/NaN (or for a very long time on a
+		// runaway value). The A30 used to feed uninitialised mouse deltas here.
+		if (!(g_Vars.currentplayer->eyespy->theta >= -3600000.0f
+				&& g_Vars.currentplayer->eyespy->theta <= 3600000.0f)) {
+			g_Vars.currentplayer->eyespy->theta = 0.0f;
+		}
+
 		while (g_Vars.currentplayer->eyespy->theta < 0.0f) {
 			g_Vars.currentplayer->eyespy->theta += 360.0f;
 		}
@@ -980,6 +987,11 @@ void eyespyProcessInput(bool allowbuttons)
 		}
 #endif
 		g_Vars.currentplayer->eyespy->verta -= pitchspeed * 0.0625f * g_Vars.lvupdate60freal;
+
+		if (!(g_Vars.currentplayer->eyespy->verta >= -3600000.0f
+				&& g_Vars.currentplayer->eyespy->verta <= 3600000.0f)) {
+			g_Vars.currentplayer->eyespy->verta = 0.0f;
+		}
 
 		if (prevverta != g_Vars.currentplayer->eyespy->verta) {
 #ifndef PLATFORM_N64 // limit eyespy range to 75 degrees

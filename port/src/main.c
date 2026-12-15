@@ -21,6 +21,12 @@
 u32 g_OsMemSize = 0;
 s32 g_OsMemSizeMb = 16;
 u8 g_Is4Mb = 0;
+#ifdef PLATFORM_MIYOO
+s32 g_MiyooDefaults = 0; /* Miyoo default changes applied to this install (gamefile.c) */
+/* every level, difficulty, challenge and multiplayer feature open (challenge.c, mainmenu.c); off from RC1 on,
+ * Game.UnlockAll=1 in pd.ini turns it on */
+s32 g_MiyooUnlockAll = 0;
+#endif
 s8 g_Resetting = false;
 OSSched g_Sched;
 
@@ -93,8 +99,26 @@ static void cleanup(void)
 	// TODO: actually shut down all subsystems
 }
 
+#ifdef PLATFORM_MIYOO
+#include <sys/personality.h>
+#include <unistd.h>
+#include "kit/savestate.h"
+#endif
+
 int main(int argc, const char **argv)
 {
+#ifdef PLATFORM_MIYOO
+	// save states hold pointers into the heap, the ROM mapping and the preprocessed files: run with
+	// address randomisation off so every start lays memory out the same (one re-exec)
+	{
+		const int pers = personality(0xffffffff);
+		if (pers != -1 && !(pers & ADDR_NO_RANDOMIZE) && personality(pers | ADDR_NO_RANDOMIZE) != -1) {
+			execv("/proc/self/exe", (char *const *)argv);
+		}
+	}
+	savestate_set_progname(argv[0]);
+	savestate_parse_args(argc, (char **)argv);
+#endif
 	sysInitArgs(argc, argv);
 
 	if (!sysArgCheck("--no-crash-handler")) {
@@ -124,13 +148,34 @@ int main(int argc, const char **argv)
 	g_OsMemSize = osGetMemSize();
 
 	g_MempHeapSize = g_OsMemSize;
+#ifdef PLATFORM_MIYOO
+	// at a fixed address (port/miyoo/pd_fixed.c): a save state holds the heap and its address must not move
+	// between runs (it did: a thread's glibc arena racing this calloc, TEST1 device log)
+	{
+		extern void *pdFixedHeap(size_t size);
+		extern void pdFixedLog(void);
+		g_MempHeap = pdFixedHeap(g_MempHeapSize);
+		if (!g_MempHeap) g_MempHeap = sysMemZeroAlloc(g_MempHeapSize);
+		pdFixedLog();
+		extern void hh_game_log_maps(const char *why);
+		hh_game_log_maps("start");
+	}
+#else
 	g_MempHeap = sysMemZeroAlloc(g_MempHeapSize);
+#endif
 	if (!g_MempHeap) {
 		sysFatalError("Could not alloc %u bytes for memp heap.", g_MempHeapSize);
 	}
 
 	sysLogPrintf(LOG_NOTE, "memp heap at %p - %p", g_MempHeap, g_MempHeap + g_MempHeapSize);
 	sysLogPrintf(LOG_NOTE, "rom  file at %p - %p", g_RomFile, g_RomFile + g_RomFileSize);
+
+#ifdef PLATFORM_MIYOO
+	// RESUME GAME / NEW GAME when an auto save exists. After the heap: a state holds it as its third
+	// range (pd_glue.c hh_game_extra_range), and checked before the heap existed every auto save
+	// failed the range check and was removed as "from another build" (TEST11 device logs).
+	savestate_boot_prompt();
+#endif
 
 	g_SndDisabled = sysArgCheck("--no-sound");
 
@@ -162,6 +207,10 @@ PD_CONSTRUCTOR static void gameConfigInit(void)
 {
 	configRegisterInt("Game.MemorySize", &g_OsMemSizeMb, 4, 2048);
 	configRegisterInt("Game.CenterHUD", &g_HudCenter, 0, 2);
+#ifdef PLATFORM_MIYOO
+	configRegisterInt("Game.MiyooDefaults", &g_MiyooDefaults, 0, 99);
+	configRegisterInt("Game.UnlockAll", &g_MiyooUnlockAll, 0, 1);
+#endif
 	configRegisterInt("Game.MenuMouseControl", &g_MenuMouseControl, 0, 1);
 	configRegisterFloat("Game.ScreenShakeIntensity", &g_ViShakeIntensityMult, 0.f, 10.f);
 	configRegisterInt("Game.TickRateDivisor", &g_TickRateDiv, 0, 10);

@@ -2,6 +2,7 @@
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include <map>
 #include <unordered_map>
@@ -20,6 +21,25 @@
 #include "gfx_rendering_api.h"
 #include "gfx_pc.h"
 
+#if defined(MIYOO_A30)
+#ifndef GL_DEPTH24_STENCIL8_OES
+#define GL_DEPTH24_STENCIL8_OES 0x88F1
+#endif
+#ifndef GL_DEPTH_STENCIL_ATTACHMENT
+#define GL_DEPTH_STENCIL_ATTACHMENT 0x821A
+#endif
+#ifndef GL_VERTEX_ARRAY_BINDING_OES
+#define GL_VERTEX_ARRAY_BINDING_OES 0x85B5
+#endif
+#define A30_TEX_INTERNAL GL_RGBA
+#define A30_RGB_INTERNAL GL_RGB
+#define A30_DEPTH_FORMAT GL_DEPTH24_STENCIL8_OES
+#else
+#define A30_TEX_INTERNAL GL_RGBA8
+#define A30_RGB_INTERNAL GL_RGB8
+#define A30_DEPTH_FORMAT GL_DEPTH24_STENCIL8
+#endif
+
 using namespace std;
 
 struct ShaderProgram {
@@ -33,6 +53,8 @@ struct ShaderProgram {
     GLint frame_count_location;
     GLint noise_scale_location;
     GLint three_point_filter_locations[2];
+    GLint tex_size_locations[2];
+    GLint tex_flip_location;
 };
 
 struct Framebuffer {
@@ -44,20 +66,39 @@ struct Framebuffer {
     GLuint fbo, clrbuf, clrbuf_msaa, rbo;
 };
 
-static std::map<pair<uint64_t, uint32_t>, struct ShaderProgram> shader_program_pool;
-static GLuint opengl_vbo;
-static GLuint opengl_vao;
+#if defined(MIYOO_A30)
+#define A30_GL_NOSAVE __attribute__((section("dontsave")))
+#else
+#define A30_GL_NOSAVE
+#endif
+
+static std::map<pair<uint64_t, uint32_t>, struct ShaderProgram> shader_program_pool A30_GL_NOSAVE;
+static GLuint opengl_vbo A30_GL_NOSAVE;
+static GLuint opengl_vao A30_GL_NOSAVE;
 static bool current_depth_mask;
 
 static uint32_t frame_count;
 
-static std::vector<Framebuffer> framebuffers;
+static std::vector<Framebuffer> framebuffers A30_GL_NOSAVE;
 static size_t current_framebuffer;
 static float current_noise_scale;
 static int current_anisotropy_level;
 static FilteringMode current_filter_mode = FILTER_LINEAR;
 static MipmapFilteringMode current_mipmap_filter_mode = MIPMAP_LINEAR;
 static bool current_textures_linear_filter[2] = {false, false};
+static uint32_t current_texture_size[2][2] = { { 1, 1 }, { 1, 1 } };
+/* A framebuffer texture holds a screen copy pasted bottom-up (glCopyTexSubImage2D); the
+ * shader samples it with t reversed so the N64's top row lands at t=0 as on the reference
+ * blit path (the Mali-400 has no glBlitFramebuffer to flip it during the copy). */
+static bool current_texture_flip[2] = {false, false};
+static std::vector<unsigned char> framebuffer_copied A30_GL_NOSAVE;
+static std::unordered_map<GLuint, std::pair<uint32_t, uint32_t>> texture_sizes A30_GL_NOSAVE;
+static struct ShaderProgram* current_shader A30_GL_NOSAVE;
+
+#if defined(MIYOO_A30)
+static GLuint s_screen_fbo A30_GL_NOSAVE;
+static GLuint s_screen_tex A30_GL_NOSAVE;
+#endif
 
 static int gl_glsl_version = 130;
 static char gl_glsl_version_str[16] = "130";
@@ -74,6 +115,63 @@ static int gfx_opengl_get_max_texture_size() {
 static const char* gfx_opengl_get_name() {
     return "OpenGL";
 }
+
+#if defined(MIYOO_A30)
+static void a30_noop_blit(GLint a, GLint b, GLint c, GLint d, GLint e, GLint f, GLint g, GLint h,
+                          GLbitfield mask, GLenum filter) {
+    (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)mask; (void)filter;
+}
+static void a30_noop_bind_sampler(GLuint unit, GLuint sampler) {
+    (void)unit; (void)sampler;
+}
+static void a30_noop_read_buffer(GLenum mode) {
+    (void)mode;
+}
+static void a30_noop_renderbuffer_multisample(GLenum target, GLsizei samples, GLenum format, GLsizei w, GLsizei h) {
+    (void)samples;
+    glRenderbufferStorage(target, format, w, h);
+}
+
+typedef void (*a30_gen_vao_fn)(GLsizei, GLuint*);
+typedef void (*a30_bind_vao_fn)(GLuint);
+typedef void (*a30_delete_vao_fn)(GLsizei, const GLuint*);
+static a30_gen_vao_fn a30_gen_vao;
+static a30_bind_vao_fn a30_bind_vao;
+static a30_delete_vao_fn a30_delete_vao;
+
+static void a30_gen_vertex_arrays(GLsizei n, GLuint* arrays) {
+    if (a30_gen_vao) {
+        a30_gen_vao(n, arrays);
+    } else {
+        for (GLsizei i = 0; i < n; ++i) {
+            arrays[i] = 0;
+        }
+    }
+}
+static void a30_bind_vertex_array(GLuint array) {
+    if (a30_bind_vao) {
+        a30_bind_vao(array);
+    }
+}
+static void a30_delete_vertex_arrays(GLsizei n, const GLuint* arrays) {
+    if (a30_delete_vao) {
+        a30_delete_vao(n, arrays);
+    }
+}
+
+static void gfx_opengl_set_screen_framebuffer(uint32_t fbo, uint32_t tex) {
+    s_screen_fbo = fbo;
+    s_screen_tex = tex;
+    if (!framebuffers.empty()) {
+        framebuffers[0].fbo = fbo;
+        framebuffers[0].width = 640;
+        framebuffers[0].height = 480;
+        framebuffers[0].has_depth_buffer = true;
+        framebuffers[0].msaa_level = 1;
+        framebuffers[0].invert_y = false;
+    }
+}
+#endif
 
 static struct GfxClipParameters gfx_opengl_get_clip_parameters(void) {
     return { false, framebuffers[current_framebuffer].invert_y };
@@ -110,6 +208,9 @@ static void gfx_opengl_set_uniforms(struct ShaderProgram* prg) {
 
 static void gfx_opengl_unload_shader(struct ShaderProgram* old_prg) {
     if (old_prg != NULL) {
+        if (current_shader == old_prg) {
+            current_shader = NULL;
+        }
         for (int i = 0; i < old_prg->num_attribs; i++) {
             if (old_prg->attrib_locations[i] >= 0) {
                 glDisableVertexAttribArray(old_prg->attrib_locations[i]);
@@ -120,6 +221,7 @@ static void gfx_opengl_unload_shader(struct ShaderProgram* old_prg) {
 
 static void gfx_opengl_load_shader(struct ShaderProgram* new_prg) {
     // if (!new_prg) return;
+    current_shader = new_prg;
     glUseProgram(new_prg->opengl_program_id);
     gfx_opengl_vertex_array_set_attribs(new_prg);
     gfx_opengl_set_uniforms(new_prg);
@@ -320,7 +422,7 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
     append_line(vs_buf, &vs_len, "    gl_Position = aVtxPos;");
     if (!GLAD_GL_ARB_depth_clamp) {
         // HACK: workaround for no GL_DEPTH_CLAMP
-        append_line(vs_buf, &vs_len, "    gl_Position.z *= 0.3f;");
+        append_line(vs_buf, &vs_len, "    gl_Position.z *= 0.3;");
     }
     append_line(vs_buf, &vs_len, "}");
 
@@ -352,6 +454,10 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
     for (int i = 0; i < 2; i++) {
         if (cc_features.used_textures[i]) {
             fs_len += sprintf(fs_buf + fs_len, "INPUT vec2 vTexCoord%d;\n", i);
+#if defined(MIYOO_A30)
+            /* GLSL ES 1.00 has no textureSize(); the CPU supplies the size. */
+            fs_len += sprintf(fs_buf + fs_len, "uniform vec2 uTexSize%d;\n", i);
+#endif
             for (int j = 0; j < 2; j++) {
                 if (cc_features.clamp[i][j]) {
                     fs_len += sprintf(fs_buf + fs_len, "INPUT float vTexClamp%s%d;\n", j == 0 ? "S" : "T", i);
@@ -359,6 +465,10 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
             }
         }
     }
+#if defined(MIYOO_A30)
+    /* x/y: reverse t when sampling a copied framebuffer texture (see current_texture_flip). */
+    append_line(fs_buf, &fs_len, "uniform vec2 uTexFlip;");
+#endif
     if (cc_features.opt_fog) {
         append_line(fs_buf, &fs_len, "INPUT vec4 vFog;");
     }
@@ -446,7 +556,11 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
         if (cc_features.used_textures[i]) {
             bool s = cc_features.clamp[i][0], t = cc_features.clamp[i][1];
 
+#if defined(MIYOO_A30)
+            fs_len += sprintf(fs_buf + fs_len, "    vec2 texSize%d = uTexSize%d;\n", i, i);
+#else
             fs_len += sprintf(fs_buf + fs_len, "    vec2 texSize%d = vec2(textureSize(uTex%d, 0));\n", i, i);
+#endif
 
             if (!s && !t) {
                 fs_len += sprintf(fs_buf + fs_len, "    vec2 vTexCoordAdj%d = vTexCoord%d;\n", i, i);
@@ -468,6 +582,13 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
                                       i, i, i, i, i);
                 }
             }
+
+#if defined(MIYOO_A30)
+            fs_len += sprintf(fs_buf + fs_len,
+                              "    vTexCoordAdj%d = vec2(vTexCoordAdj%d.x, mix(vTexCoordAdj%d.y, "
+                              "1.0 - vTexCoordAdj%d.y, uTexFlip.%c));\n",
+                              i, i, i, i, i == 0 ? 'x' : 'y');
+#endif
 
             if (current_filter_mode == FILTER_THREE_POINT)
                 fs_len += sprintf(fs_buf + fs_len, "    vec4 texVal%d = hookTexture2D(uTex%d, vTexCoordAdj%d, texSize%d, three_point_filter%d);\n", i, i, i, i, i);
@@ -652,6 +773,9 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
     prg->noise_scale_location = glGetUniformLocation(shader_program, "noise_scale");
     prg->three_point_filter_locations[0] = glGetUniformLocation(shader_program, "three_point_filter0");
     prg->three_point_filter_locations[1] = glGetUniformLocation(shader_program, "three_point_filter1");
+    prg->tex_size_locations[0] = glGetUniformLocation(shader_program, "uTexSize0");
+    prg->tex_size_locations[1] = glGetUniformLocation(shader_program, "uTexSize1");
+    prg->tex_flip_location = glGetUniformLocation(shader_program, "uTexFlip");
 
     gfx_opengl_load_shader(prg);
 
@@ -691,14 +815,30 @@ static void gfx_opengl_select_texture(int tile, GLuint texture_id, bool linear_f
     glActiveTexture(GL_TEXTURE0 + tile);
     glBindTexture(GL_TEXTURE_2D, texture_id);
 
+    const auto it = texture_sizes.find(texture_id);
+    if (it != texture_sizes.end()) {
+        current_texture_size[tile][0] = it->second.first;
+        current_texture_size[tile][1] = it->second.second;
+    }
+
     current_textures_linear_filter[tile] = linear_filter;
+    current_texture_flip[tile] = false;
 }
 
 static void gfx_opengl_upload_texture(const uint8_t* rgba32_buf, uint32_t width, uint32_t height, bool gen_mipmaps) {
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba32_buf);
+    glTexImage2D(GL_TEXTURE_2D, 0, A30_TEX_INTERNAL, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba32_buf);
+#if !defined(MIYOO_A30)
 	if (gen_mipmaps || current_filter_mode == FILTER_THREE_POINT) {
 		glGenerateMipmap(GL_TEXTURE_2D);
 	}
+#else
+	(void)gen_mipmaps;
+#endif
+    GLint bound = 0;
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &bound);
+    if (bound != 0) {
+        texture_sizes[(GLuint)bound] = std::make_pair(width, height);
+    }
 }
 
 static uint32_t gfx_cm_to_opengl(uint32_t val) {
@@ -729,12 +869,18 @@ static void gfx_opengl_set_sampler_parameters(int tile, bool linear_filter, uint
     const GLint max_filter = linear_filter && (current_filter_mode == FILTER_LINEAR) ? GL_LINEAR : GL_NEAREST;
 
     glActiveTexture(GL_TEXTURE0 + tile);
+#if defined(MIYOO_A30)
+    (void)mipmaps;
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, linear_filter ? GL_LINEAR : GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, linear_filter ? GL_LINEAR : GL_NEAREST);
+#else
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, min_filter);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, max_filter);
 
     if (mipmaps) {
         glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY, current_anisotropy_level);
     }
+#endif
 
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, gfx_cm_to_opengl(cms));
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, gfx_cm_to_opengl(cmt));
@@ -812,6 +958,22 @@ static void gfx_opengl_set_use_alpha(bool use_alpha, bool modulate) {
 
 static void gfx_opengl_draw_triangles(float buf_vbo[], size_t buf_vbo_len, size_t buf_vbo_num_tris) {
     // printf("flushing %d tris\n", buf_vbo_num_tris);
+#if defined(MIYOO_A30)
+    if (current_shader != NULL) {
+        if (current_shader->tex_size_locations[0] >= 0) {
+            glUniform2f(current_shader->tex_size_locations[0], (float)current_texture_size[0][0],
+                        (float)current_texture_size[0][1]);
+        }
+        if (current_shader->tex_size_locations[1] >= 0) {
+            glUniform2f(current_shader->tex_size_locations[1], (float)current_texture_size[1][0],
+                        (float)current_texture_size[1][1]);
+        }
+        if (current_shader->tex_flip_location >= 0) {
+            glUniform2f(current_shader->tex_flip_location, current_texture_flip[0] ? 1.0f : 0.0f,
+                        current_texture_flip[1] ? 1.0f : 0.0f);
+        }
+    }
+#endif
     glBufferData(GL_ARRAY_BUFFER, sizeof(float) * buf_vbo_len, buf_vbo, GL_STREAM_DRAW);
     glDrawArrays(GL_TRIANGLES, 0, 3 * buf_vbo_num_tris);
 }
@@ -847,6 +1009,12 @@ static void gfx_opengl_enable_debug(void) {
 }
 
 static bool gfx_opengl_supports_framebuffers(void) {
+#if defined(MIYOO_A30)
+    /* The A30 screen FBO is created by the window backend; Fast3D's own
+     * render-to-texture/MSAA paths depend on glBlitFramebuffer, which Mali
+     * ES2 does not provide. */
+    return false;
+#else
     if (GLVersion.major > 2) {
         // GL3.0+ supports everything we need, but we'll still check it for sanity
         return (glad_glFramebufferRenderbuffer && glad_glBlitFramebuffer && glad_glRenderbufferStorageMultisample);
@@ -861,9 +1029,13 @@ static bool gfx_opengl_supports_framebuffers(void) {
     }
     // nothing
     return false;
+#endif
 }
 
 static bool gfx_opengl_supports_shaders(void) {
+#if defined(MIYOO_A30)
+    return true;
+#endif
     if (GLVersion.major > 2) {
         // should support GLSL130+
         return true;
@@ -915,12 +1087,41 @@ static void *gl_load_proc(const char *name) {
         }
     }
 
+#if defined(MIYOO_A30)
+    /* glad's GL loader probes optional debug entry points even though the
+     * Mali ES2 driver does not export them.  They are never called. */
+    if (strncmp(name, "glDebug", 7) == 0 || strncmp(name, "glObject", 8) == 0 ||
+        strncmp(name, "glPushDebug", 11) == 0 || strncmp(name, "glPopDebug", 10) == 0 ||
+        strncmp(name, "glGetObject", 11) == 0) {
+        return NULL;
+    }
+#endif
     sysLogPrintf(LOG_ERROR, "GL: could not find function: %s", name);
 
     return NULL;
 }
 
 static void gfx_opengl_init_extensions(void) {
+#if defined(MIYOO_A30)
+    /* GLES2: load the OES vertex-array entry points (glad's config only covers
+     * core GL/GLES), and replace the desktop-only entry points Fast3D still
+     * references with safe stubs. */
+    a30_gen_vao = (a30_gen_vao_fn)SDL_GL_GetProcAddress("glGenVertexArraysOES");
+    a30_bind_vao = (a30_bind_vao_fn)SDL_GL_GetProcAddress("glBindVertexArrayOES");
+    a30_delete_vao = (a30_delete_vao_fn)SDL_GL_GetProcAddress("glDeleteVertexArraysOES");
+    glad_glGenVertexArrays = a30_gen_vertex_arrays;
+    glad_glBindVertexArray = a30_bind_vertex_array;
+    glad_glDeleteVertexArrays = a30_delete_vertex_arrays;
+    glad_glBlitFramebuffer = a30_noop_blit;
+    glad_glBindSampler = a30_noop_bind_sampler;
+    glad_glReadBuffer = a30_noop_read_buffer;
+    glad_glRenderbufferStorageMultisample = a30_noop_renderbuffer_multisample;
+    GLAD_GL_ARB_depth_clamp = 0;
+    GLAD_GL_ARB_texture_mirror_clamp_to_edge = 0;
+    gl_mirror_clamp = GL_MIRRORED_REPEAT;
+    return;
+#endif
+
     // patch up some extension values and pointers
     if (!GLAD_GL_ARB_depth_clamp) {
         if (GLAD_GL_EXT_depth_clamp || GLAD_GL_NV_depth_clamp) {
@@ -954,6 +1155,13 @@ static void gfx_opengl_init_extensions(void) {
 }
 
 static void gfx_opengl_init(void) {
+#if defined(MIYOO_A30)
+    if (!gladLoadGLES2Loader(gl_load_proc) || glGetString == NULL || glEnable == NULL) {
+        sysFatalError("Could not load GLES2.\nReported SDL error: %s", SDL_GetError());
+    }
+    gl_es = true;
+    gl_core_profile = false;
+#else
     if (!gladLoadGLLoader(gl_load_proc) || glGetString == NULL || glEnable == NULL) {
         sysFatalError("Could not load OpenGL.\nReported SDL error: %s", SDL_GetError());
     }
@@ -963,20 +1171,25 @@ static void gfx_opengl_init(void) {
     SDL_GL_GetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, &val);
     gl_core_profile = (val == SDL_GL_CONTEXT_PROFILE_CORE);
     gl_es = (val == SDL_GL_CONTEXT_PROFILE_ES);
+#endif
 
     gfx_opengl_init_extensions();
 
+#if !defined(MIYOO_A30)
     if (sysArgCheck("--debug-gl")) {
         gfx_opengl_enable_debug();
         // dump version info as early as possible
         gfx_opengl_log_info();
     }
+#endif
 
+#if !defined(MIYOO_A30)
     if (GLVersion.major < 2 || (GLVersion.major == 2 && GLVersion.minor < 1)) {
         const char *ver = (const char *)glGetString(GL_VERSION);
         sysFatalError("Could not load OpenGL 2.1.\nReported version: %d.%d (%s)",
             GLVersion.major, GLVersion.minor, ver ? ver : "unknown");
     }
+#endif
 
     if (!gfx_opengl_supports_shaders()) {
         sysLogPrintf(LOG_WARNING, "GL: GLSL 1.30 may be unsupported");
@@ -996,6 +1209,11 @@ static void gfx_opengl_init(void) {
     }
 
     // determine GLSL version
+#if defined(MIYOO_A30)
+    /* Mali-400 exposes GLES2 / GLSL ES 1.00 only. */
+    gl_glsl_version = 100;
+    snprintf(gl_glsl_version_str, sizeof(gl_glsl_version_str), "%d", gl_glsl_version);
+#else
     if (gl_es) {
         // ES has its own numbering scheme, but it should support 300 even on 3.1 and 3.2
         gl_glsl_version = 300;
@@ -1015,6 +1233,7 @@ static void gfx_opengl_init(void) {
         }
         snprintf(gl_glsl_version_str, sizeof(gl_glsl_version_str), "%d core", gl_glsl_version);
     }
+#endif
     sysLogPrintf(LOG_NOTE, "GL: using GLSL version %s", gl_glsl_version_str);
 
     glGenBuffers(1, &opengl_vbo);
@@ -1054,15 +1273,17 @@ static void gfx_opengl_finish_render(void) {
 static int gfx_opengl_create_framebuffer() {
     size_t i = framebuffers.size();
     framebuffers.resize(i + 1);
+    framebuffer_copied.resize(i + 1, 0);
 
     GLuint clrbuf;
     glGenTextures(1, &clrbuf);
     glBindTexture(GL_TEXTURE_2D, clrbuf);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB8, 1, 1, 0, GL_RGB, GL_UNSIGNED_BYTE, NULL);
+    glTexImage2D(GL_TEXTURE_2D, 0, A30_RGB_INTERNAL, 1, 1, 0, GL_RGB, GL_UNSIGNED_BYTE, NULL);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glBindTexture(GL_TEXTURE_2D, 0);
     framebuffers[i].clrbuf = clrbuf;
+    texture_sizes[clrbuf] = std::make_pair(1u, 1u);
 
     if (!gfx_framebuffers_enabled) {
         return i;
@@ -1075,7 +1296,7 @@ static int gfx_opengl_create_framebuffer() {
     GLuint rbo;
     glGenRenderbuffers(1, &rbo);
     glBindRenderbuffer(GL_RENDERBUFFER, rbo);
-    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, 1, 1);
+    glRenderbufferStorage(GL_RENDERBUFFER, A30_DEPTH_FORMAT, 1, 1);
     glBindRenderbuffer(GL_RENDERBUFFER, 0);
     framebuffers[i].rbo = rbo;
 
@@ -1094,6 +1315,18 @@ static void gfx_opengl_update_framebuffer_parameters(int fb_id, uint32_t width, 
     width = max(width, 1U);
     height = max(height, 1U);
 
+#if defined(MIYOO_A30)
+    if (fb_id == 0 && s_screen_fbo != 0) {
+        glBindFramebuffer(GL_FRAMEBUFFER, s_screen_fbo);
+        fb.width = width;
+        fb.height = height;
+        fb.has_depth_buffer = true;
+        fb.msaa_level = 1;
+        fb.invert_y = opengl_invert_y;
+        return;
+    }
+#endif
+
     if (gfx_framebuffers_enabled) {
         glBindFramebuffer(GL_FRAMEBUFFER, fb.fbo);
 
@@ -1101,12 +1334,16 @@ static void gfx_opengl_update_framebuffer_parameters(int fb_id, uint32_t width, 
             if (fb.width != width || fb.height != height || fb.msaa_level != msaa_level) {
                 if (msaa_level <= 1) {
                     glBindTexture(GL_TEXTURE_2D, fb.clrbuf);
-                    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB8, width, height, 0, GL_RGB, GL_UNSIGNED_BYTE, NULL);
+                    glTexImage2D(GL_TEXTURE_2D, 0, A30_RGB_INTERNAL, width, height, 0, GL_RGB, GL_UNSIGNED_BYTE, NULL);
                     glBindTexture(GL_TEXTURE_2D, 0);
                     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, fb.clrbuf, 0);
+                    texture_sizes[fb.clrbuf] = std::make_pair(width, height);
+                    if (fb_id < (int) framebuffer_copied.size()) {
+                        framebuffer_copied[fb_id] = 0;
+                    }
                 } else {
                     glBindRenderbuffer(GL_RENDERBUFFER, fb.clrbuf_msaa);
-                    glRenderbufferStorageMultisample(GL_RENDERBUFFER, msaa_level, GL_RGB8, width, height);
+                    glRenderbufferStorageMultisample(GL_RENDERBUFFER, msaa_level, A30_RGB_INTERNAL, width, height);
                     glBindRenderbuffer(GL_RENDERBUFFER, 0);
                     glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, fb.clrbuf_msaa);
                 }
@@ -1116,9 +1353,9 @@ static void gfx_opengl_update_framebuffer_parameters(int fb_id, uint32_t width, 
                 (fb.width != width || fb.height != height || fb.msaa_level != msaa_level || !fb.has_depth_buffer)) {
                 glBindRenderbuffer(GL_RENDERBUFFER, fb.rbo);
                 if (msaa_level <= 1) {
-                    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, width, height);
+                    glRenderbufferStorage(GL_RENDERBUFFER, A30_DEPTH_FORMAT, width, height);
                 } else {
-                    glRenderbufferStorageMultisample(GL_RENDERBUFFER, msaa_level, GL_DEPTH24_STENCIL8, width, height);
+                    glRenderbufferStorageMultisample(GL_RENDERBUFFER, msaa_level, A30_DEPTH_FORMAT, width, height);
                 }
                 glBindRenderbuffer(GL_RENDERBUFFER, 0);
             }
@@ -1130,6 +1367,21 @@ static void gfx_opengl_update_framebuffer_parameters(int fb_id, uint32_t width, 
             }
         }
     } else {
+#if defined(MIYOO_A30)
+        /* Framebuffer *rendering* stays off (Mali-400 has no glBlitFramebuffer), but the
+         * game samples a few targets as whole-screen copies (the camspy lens, the blurs,
+         * the shield hit). Give those targets a real, correctly-sized colour texture;
+         * gfx_opengl_copy_framebuffer fills it from the screen. */
+        if (fb_id != 0 && fb.clrbuf != 0 && (fb.width != width || fb.height != height)) {
+            glBindTexture(GL_TEXTURE_2D, fb.clrbuf);
+            glTexImage2D(GL_TEXTURE_2D, 0, A30_RGB_INTERNAL, width, height, 0, GL_RGB, GL_UNSIGNED_BYTE, NULL);
+            glBindTexture(GL_TEXTURE_2D, 0);
+            texture_sizes[fb.clrbuf] = std::make_pair(width, height);
+            if (fb_id < (int) framebuffer_copied.size()) {
+                framebuffer_copied[fb_id] = 0;
+            }
+        }
+#endif
         has_depth_buffer = false;
     }
 
@@ -1141,6 +1393,19 @@ static void gfx_opengl_update_framebuffer_parameters(int fb_id, uint32_t width, 
 }
 
 bool gfx_opengl_start_draw_to_framebuffer(int fb_id, float noise_scale) {
+#if defined(MIYOO_A30)
+    if (fb_id == 0 && s_screen_fbo != 0) {
+        if (noise_scale != 0.0f) {
+            current_noise_scale = 1.0f / noise_scale;
+        }
+        glBindFramebuffer(GL_FRAMEBUFFER, s_screen_fbo);
+        current_framebuffer = 0;
+        if (fb_id < (int) framebuffer_copied.size()) {
+            framebuffer_copied[fb_id] = 0; /* no longer a bottom-up screen copy */
+        }
+        return true;
+    }
+#endif
     if (gfx_framebuffers_enabled && fb_id < (int)framebuffers.size()) {
         Framebuffer& fb = framebuffers[fb_id];
         if (noise_scale != 0.0f) {
@@ -1148,6 +1413,9 @@ bool gfx_opengl_start_draw_to_framebuffer(int fb_id, float noise_scale) {
         }
         glBindFramebuffer(GL_FRAMEBUFFER, fb.fbo);
         current_framebuffer = fb_id;
+        if (fb_id < (int) framebuffer_copied.size()) {
+            framebuffer_copied[fb_id] = 0; /* rendered upright from now on */
+        }
         return true;
     } else {
         return false;
@@ -1175,6 +1443,10 @@ void gfx_opengl_clear_framebuffer(bool clear_color, bool clear_depth) {
 }
 
 void gfx_opengl_resolve_msaa_color_buffer(int fb_id_target, int fb_id_source) {
+#if defined(MIYOO_A30)
+    (void)fb_id_target; (void)fb_id_source;
+    return;
+#endif
     if (!gfx_framebuffers_enabled) {
         return;
     }
@@ -1191,18 +1463,94 @@ void gfx_opengl_resolve_msaa_color_buffer(int fb_id_target, int fb_id_source) {
 }
 
 void* gfx_opengl_get_framebuffer_texture_id(int fb_id) {
+#if defined(MIYOO_A30)
+    if (fb_id == 0 && s_screen_tex != 0) {
+        return (void*)(uintptr_t)s_screen_tex;
+    }
+#endif
     return (void*)(uintptr_t)framebuffers[fb_id].clrbuf;
 }
 
 void gfx_opengl_select_texture_fb(int fb_id) {
     // glDisable(GL_DEPTH_TEST);
     glActiveTexture(GL_TEXTURE0 + 0);
+#if defined(MIYOO_A30)
+    if (fb_id == 0 && s_screen_tex != 0) {
+        glBindTexture(GL_TEXTURE_2D, s_screen_tex);
+        current_texture_size[0][0] = 640;
+        current_texture_size[0][1] = 480;
+        current_textures_linear_filter[0] = true;
+        current_texture_flip[0] = true; /* the screen texture is stored bottom-up */
+        return;
+    }
+    if (fb_id < 0 || fb_id >= (int) framebuffers.size()) {
+        return;
+    }
+#endif
     glBindTexture(GL_TEXTURE_2D, framebuffers[fb_id].clrbuf);
+    current_texture_size[0][0] = framebuffers[fb_id].width;
+    current_texture_size[0][1] = framebuffers[fb_id].height;
 
     current_textures_linear_filter[0] = true;
+#if defined(MIYOO_A30)
+    current_texture_flip[0] = fb_id < (int) framebuffer_copied.size() && framebuffer_copied[fb_id];
+#endif
 }
 
 void gfx_opengl_copy_framebuffer(int fb_dst, int fb_src, int left, int top, bool flip_y, bool use_back) {
+#if defined(MIYOO_A30)
+    /* Mali-400 is GLES2 only: no glBlitFramebuffer. Copy the source framebuffer into the
+     * destination texture with glCopyTexSubImage2D (which cannot scale or flip). The
+     * destinations the game uses are all the same size as the screen, and the vertical
+     * flip the reference blit does is applied when sampling (current_texture_flip). */
+    (void) flip_y;
+    (void) use_back;
+    if (fb_dst <= 0 || fb_dst >= (int) framebuffers.size()) {
+        return;
+    }
+    if (fb_src < 0 || fb_src >= (int) framebuffers.size() || fb_src == fb_dst) {
+        return;
+    }
+
+    Framebuffer& dst = framebuffers[fb_dst];
+    const GLuint src_fbo = (fb_src == 0) ? s_screen_fbo : framebuffers[fb_src].fbo;
+    const uint32_t src_width = framebuffers[fb_src].width;
+    const uint32_t src_height = framebuffers[fb_src].height;
+    if (dst.clrbuf == 0 || src_fbo == 0) {
+        return;
+    }
+
+    int src_x = left >= 0 ? left : 0;
+    int src_y = top >= 0 ? top : 0;
+    int w = (int) dst.width;
+    int h = (int) dst.height;
+    if (src_x < 0) { w += src_x; src_x = 0; }
+    if (src_y < 0) { h += src_y; src_y = 0; }
+    if (src_x + w > (int) src_width) { w = (int) src_width - src_x; }
+    if (src_y + h > (int) src_height) { h = (int) src_height - src_y; }
+    if (w <= 0 || h <= 0) {
+        return;
+    }
+
+    GLint prev_fbo = 0, prev_tex = 0, prev_active = GL_TEXTURE0;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prev_fbo);
+    glGetIntegerv(GL_ACTIVE_TEXTURE, &prev_active);
+    glActiveTexture(GL_TEXTURE0);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &prev_tex);
+
+    glBindFramebuffer(GL_FRAMEBUFFER, src_fbo);
+    glBindTexture(GL_TEXTURE_2D, dst.clrbuf);
+    glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, src_x, src_y, w, h);
+
+    glBindTexture(GL_TEXTURE_2D, (GLuint) prev_tex);
+    glBindFramebuffer(GL_FRAMEBUFFER, (GLuint) prev_fbo);
+    glActiveTexture((GLenum) prev_active);
+
+    if (fb_dst < (int) framebuffer_copied.size()) {
+        framebuffer_copied[fb_dst] = 1;
+    }
+    return;
+#else
     if (!gfx_framebuffers_enabled || fb_dst >= (int)framebuffers.size() || fb_src >= (int)framebuffers.size()) {
         return;
     }
@@ -1255,10 +1603,16 @@ void gfx_opengl_copy_framebuffer(int fb_dst, int fb_src, int left, int top, bool
     glReadBuffer(GL_BACK);
 
     glEnable(GL_SCISSOR_TEST);
+#endif
 }
 
 void gfx_opengl_set_texture_filter(FilteringMode mode) {
+#if defined(MIYOO_A30)
+    (void)mode;
+    current_filter_mode = FILTER_LINEAR;
+#else
     current_filter_mode = mode;
+#endif
 }
 
 FilteringMode gfx_opengl_get_texture_filter(void) {
@@ -1266,7 +1620,12 @@ FilteringMode gfx_opengl_get_texture_filter(void) {
 }
 
 void gfx_opengl_set_mipmap_filter(MipmapFilteringMode mode) {
+#if defined(MIYOO_A30)
+    (void)mode;
+    current_mipmap_filter_mode = MIPMAP_DISABLED;
+#else
     current_mipmap_filter_mode = mode;
+#endif
 }
 
 static int gfx_opengl_get_max_anisotropy_level() {
@@ -1278,6 +1637,20 @@ static int gfx_opengl_get_max_anisotropy_level() {
 static void gfx_opengl_set_anisotropy_level(int level) {
 	current_anisotropy_level = level;
 }
+
+#if defined(MIYOO_A30)
+/* Called after a save-state load: a state may have restored the writer run's
+ * glad entry points.  Reload them from this process's live GL context. */
+extern "C" void gfx_a30_reload_gl_pointers(void)
+{
+    gladLoadGLES2Loader(gl_load_proc);
+    gl_es = true;
+    gl_core_profile = false;
+    gl_glsl_version = 100;
+    snprintf(gl_glsl_version_str, sizeof(gl_glsl_version_str), "100");
+    gfx_opengl_init_extensions();
+}
+#endif
 
 struct GfxRenderingAPI gfx_opengl_api = {
     gfx_opengl_get_name,
@@ -1317,5 +1690,10 @@ struct GfxRenderingAPI gfx_opengl_api = {
     gfx_opengl_get_texture_filter,
     gfx_opengl_set_mipmap_filter,
     gfx_opengl_set_anisotropy_level,
-    gfx_opengl_get_max_anisotropy_level
+    gfx_opengl_get_max_anisotropy_level,
+#if defined(MIYOO_A30)
+    gfx_opengl_set_screen_framebuffer
+#else
+    nullptr
+#endif
 };

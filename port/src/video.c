@@ -100,6 +100,13 @@ s32 videoInit(void)
 
 	gfx_init(&set);
 
+#if defined(TARGET_A30)
+	{
+		extern void a30_ui_init(void);
+		a30_ui_init();
+	}
+#endif
+
 	videoInitDisplayModes();
 	videoSetVsync(vidVsync);
 	videoSetFramerateLimit(vidFramerateLimit);
@@ -154,7 +161,35 @@ void videoEndFrame(void)
 		fpsNumFrames = 0;
 		accumDelta = 0.0;
 		fpsTime = endTime + vidDisplayFPSInterval;
+#if defined(TARGET_A30)
+		sysLogPrintf(LOG_NOTE, "PERF fps %.2f", (double)vidAvgFPS);
+#endif
 	}
+
+#if defined(TARGET_A30)
+	{
+		/* The kit's frame boundary: menu save/load/exit requests and the OS
+		 * SIGTERM quit are applied here, never mid-display-list. */
+		extern void savestate_check(void);
+		extern void savestate_request_save(int slot);
+		extern void savestate_request_load(int slot);
+		/* PD_TEST_SAVEAT / PD_TEST_LOADAT=<frame> (developer checks). */
+		static long saveAt = -2, loadAt = -2;
+		if (saveAt == -2) {
+			const char *e = getenv("PD_TEST_SAVEAT");
+			saveAt = e ? atol(e) : -1;
+			e = getenv("PD_TEST_LOADAT");
+			loadAt = e ? atol(e) : -1;
+		}
+		if ((long)frames == saveAt) {
+			savestate_request_save(1);
+		}
+		if ((long)frames == loadAt) {
+			savestate_request_load(1);
+		}
+		savestate_check();
+	}
+#endif
 }
 
 

@@ -1149,6 +1149,13 @@ Gfx *lvRender(Gfx *gdl)
 			if (g_Vars.tickmode != TICKMODE_CUTSCENE) {
 				player = g_Vars.currentplayer;
 				chr = player->prop->chr;
+#ifdef PLATFORM_MIYOO
+				{ // PD_TEST_BLUR=<frame> (tests): drugged from that frame on, for the motion blur
+					static s32 testblur = -2, n;
+					if (testblur == -2) { extern char *getenv(const char *); extern int atoi(const char *); const char *e = getenv("PD_TEST_BLUR"); testblur = e ? atoi(e) : -1; }
+					if (testblur >= 0 && ++n == testblur) chr->blurdrugamount = TICKS(5000);
+				}
+#endif
 
 				if (chr->blurdrugamount > 0
 						&& !g_Vars.currentplayer->invincible
@@ -1721,6 +1728,11 @@ Gfx *lvRender(Gfx *gdl)
 				}
 			}
 
+#ifdef PLATFORM_MIYOO
+			if (artifactsSunZ()) {
+				gDPArtifactProbeEXT(gdl++, g_SchedWriteArtifactsIndex, 1);
+			}
+#endif
 			artifactsTick();
 
 			if ((g_Vars.coopplayernum >= 0 || g_Vars.antiplayernum >= 0)

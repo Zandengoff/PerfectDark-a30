@@ -3917,6 +3917,9 @@ void menuReset(void)
 
 	if (IS8MB()) {
 		g_BlurBuffer = mempAlloc(0x4b00, MEMPOOL_STAGE);
+#ifdef PLATFORM_MIYOO
+		memset(g_BlurBuffer, 0, 0x4b00); // black, never garbage, until the first capture
+#endif
 	}
 
 	g_MenuData.unk5d5_01 = false;

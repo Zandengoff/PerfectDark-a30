@@ -69,6 +69,7 @@ void gamefileApplyOptions(struct gamefile *file)
 	optionsSetShowMissionTime(player1, pakHasBitflag(GAMEFILEFLAG_P1_SHOWMISSIONTIME, file->flags));
 	optionsSetPaintball(player1, pakHasBitflag(GAMEFILEFLAG_P1_PAINTBALL, file->flags));
 
+
 	optionsSetForwardPitch(player2, pakHasBitflag(GAMEFILEFLAG_P2_FORWARDPITCH, file->flags));
 	optionsSetAutoAim(player2, pakHasBitflag(GAMEFILEFLAG_P2_AUTOAIM, file->flags));
 	optionsSetAimControl(player2, pakHasBitflag(GAMEFILEFLAG_P2_AIMCONTROL, file->flags));
@@ -182,7 +183,7 @@ void gamefileLoadDefaults(struct gamefile *file)
 	pakSetBitflag(GAMEFILEFLAG_P1_AUTOAIM, file->flags, true);
 	pakSetBitflag(GAMEFILEFLAG_P1_AIMCONTROL, file->flags, false);
 	pakSetBitflag(GAMEFILEFLAG_P1_SIGHTONSCREEN, file->flags, true);
-#ifdef PLATFORM_N64
+#if defined(PLATFORM_N64) || defined(PLATFORM_MIYOO) // the N64's default: the view levels out as you walk
 	pakSetBitflag(GAMEFILEFLAG_P1_LOOKAHEAD, file->flags, true);
 #else
 	pakSetBitflag(GAMEFILEFLAG_P1_LOOKAHEAD, file->flags, false);
@@ -204,7 +205,7 @@ void gamefileLoadDefaults(struct gamefile *file)
 	pakSetBitflag(GAMEFILEFLAG_P2_AUTOAIM, file->flags, true);
 	pakSetBitflag(GAMEFILEFLAG_P2_AIMCONTROL, file->flags, false);
 	pakSetBitflag(GAMEFILEFLAG_P2_SIGHTONSCREEN, file->flags, true);
-#ifdef PLATFORM_N64
+#if defined(PLATFORM_N64) || defined(PLATFORM_MIYOO)
 	pakSetBitflag(GAMEFILEFLAG_P2_LOOKAHEAD, file->flags, true);
 #else
 	pakSetBitflag(GAMEFILEFLAG_P2_LOOKAHEAD, file->flags, false);
@@ -393,6 +394,23 @@ s32 gamefileLoad(s32 device)
 
 			if (pakHasBitflag(GAMEFILEFLAG_FOUNDREMOTEMINE, g_GameFile.flags)) {
 				frSetWeaponFound(WEAPON_REMOTEMINE);
+			}
+#endif
+#ifdef PLATFORM_MIYOO
+			{
+				// once per install (Game.MiyooDefaults in pd.ini), on the first real game file loaded: Look
+				// Ahead on and the crosshair sway at half; changed afterwards in the menus, they stay as set.
+				// (TEST8 did this in gamefileApplyOptions, which first runs on the boot defaults: the loaded
+				// file then put Look Ahead back as saved. 2 = done here.)
+				extern s32 g_MiyooDefaults;
+				if (g_MiyooDefaults < 2) {
+					pakSetBitflag(GAMEFILEFLAG_P1_LOOKAHEAD, g_GameFile.flags, true);
+					pakSetBitflag(GAMEFILEFLAG_P2_LOOKAHEAD, g_GameFile.flags, true);
+					for (s32 k = 0; k < MAX_PLAYERS; k++) {
+						g_PlayerExtCfg[k].crosshairsway = 0.5f;
+					}
+					g_MiyooDefaults = 2;
+				}
 			}
 #endif
 			gamefileApplyOptions(&g_GameFile);

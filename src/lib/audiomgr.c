@@ -340,7 +340,12 @@ void amgrFrame(void)
 		osAiSetNextBuffer(previnfo->data, previnfo->frameSamples * 4);
 	}
 
+#ifdef PLATFORM_MIYOO
+	extern s32 audioFillMark(void);
+	if (somevalue > audioFillMark() && var8005cf94 == 0) {
+#else
 	if (somevalue > 1100 && var8005cf94 == 0) {
+#endif
 		// already a lot queued, render 1 naudio frame (184 samples) this frame
 		info->frameSamples = 184;
 		var8005cf94 = 2;

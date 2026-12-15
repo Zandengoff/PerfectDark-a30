@@ -24,6 +24,7 @@
 #include "video.h"
 #include "audio.h"
 #include "input.h"
+#include "system.h"
 #include "mixer.h"
 
 /*
@@ -247,10 +248,27 @@ void schedAudioFrame(OSSched *sc)
 	s32 i;
 
 	if (!g_SndDisabled) {
-		for (i = 0; i < g_Vars.diffframe60; i++) {
+#ifdef PLATFORM_MIYOO
+		extern u64 g_PerfAudioUs;
+		const u64 t0 = sysGetMicroseconds();
+#endif
+#ifdef PLATFORM_MIYOO
+		/* the mixer's "enough queued" mark follows the slowest recent frame: the ring must hold
+		 * the sound for the whole next frame (amgrFrame, audio_miyoo.c audioSetFrameSteps) */
+		extern void audioSetFrameSteps(s32 steps);
+		audioSetFrameSteps(g_Vars.diffframe60);
+		/* a clock jump (a load, the VM's clock stepping back) is not mixed as thousands of steps */
+		const s32 steps = g_Vars.diffframe60 > 15 ? 15 : g_Vars.diffframe60;
+#else
+		const s32 steps = g_Vars.diffframe60;
+#endif
+		for (i = 0; i < steps; i++) {
 			amgrFrame();
 			audioEndFrame();
 		}
+#ifdef PLATFORM_MIYOO
+		g_PerfAudioUs += sysGetMicroseconds() - t0;
+#endif
 	}
 }
 

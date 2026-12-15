@@ -126,6 +126,11 @@ struct mpweapon g_MpWeapons[NUM_MPWEAPONS] = {
 
 #ifndef PLATFORM_N64
 
+#ifdef PLATFORM_MIYOO
+#define PD_DEFAULT_SWAY 0.5f /* half: steadier aiming on a d-pad */
+#else
+#define PD_DEFAULT_SWAY 1.f
+#endif
 #define PLAYER_EXT_CFG_DEFAULT { \
 	.fovy = 60.f, \
 	.fovzoommult = 1.f, \
@@ -134,7 +139,7 @@ struct mpweapon g_MpWeapons[NUM_MPWEAPONS] = {
 	.mouseaimspeedx = 0.7f, \
 	.mouseaimspeedy = 0.7f, \
 	.radialmenuspeed = 4.f, \
-	.crosshairsway = 1.f, \
+	.crosshairsway = PD_DEFAULT_SWAY, \
 	.crouchmode = CROUCHMODE_TOGGLE_ANALOG, \
 	.extcontrols = true, \
 	.crosshaircolour = 0x00ff0028, \

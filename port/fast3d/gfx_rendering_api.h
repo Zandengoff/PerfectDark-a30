@@ -56,6 +56,8 @@ struct GfxRenderingAPI {
     void (*set_mipmap_filter)(enum MipmapFilteringMode mode);
 	void (*set_anisotropy_level)(int);
 	int (*get_max_anisotropy_level)(void);
+	/* Miyoo A30: Fast3D framebuffer 0 is the window backend's screen FBO. */
+	void (*set_screen_framebuffer)(uint32_t fbo, uint32_t tex);
 };
 
 #endif

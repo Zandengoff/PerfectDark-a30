@@ -13,7 +13,7 @@
 #include <immintrin.h>
 #define HAS_SSE41 1
 #define HAS_NEON 0
-#elif __ARM_NEON
+#elif defined(__ARM_NEON) && !defined(PD_MIXER_C) /* PD_MIXER_C: the plain C mixer (tests: compare against the NEON one) */
 #include <arm_neon.h>
 #define HAS_SSE41 0
 #define HAS_NEON 1
@@ -300,8 +300,11 @@ void aADPCMdecImpl(uint8_t flags, ADPCM_STATE state, int nbytes, uint16_t inofs,
         invec[1] = vandq_s16(invec[1], mask);
         tblvec1[5] = vextq_s16(table_prefix, tblvec[1], 2);
         tblvec1[6] = vextq_s16(table_prefix, tblvec[1], 1);
-        invec[0] = vqshlq_s16(invec[0], shiftcount);
-        invec[1] = vqshlq_s16(invec[1], shiftcount);
+        // non-saturating shift: for shift > 12 the C path wraps (int16 truncation of
+        // nibble << shift); vqshlq saturated instead, so frames with shift 13..15
+        // decoded to garbage that was fed back into the predictor (pops on the Miyoo, TEST14)
+        invec[0] = vshlq_s16(invec[0], shiftcount);
+        invec[1] = vshlq_s16(invec[1], shiftcount);
         tblvec1[7] = table_prefix;
         for (i = 0; i < 2; i++) {
             int32x4_t acc0;
@@ -604,7 +607,6 @@ void aMixImpl(uint8_t flags, int16_t gain, uint16_t in_addr, uint16_t out_addr) 
     int32_t sample;
 #endif
 
-#if !HAS_NEON
     if (gain == -0x8000) {
         while (nbytes > 0) {
 #if HAS_SSE41
@@ -618,6 +620,11 @@ void aMixImpl(uint8_t flags, int16_t gain, uint16_t in_addr, uint16_t out_addr) 
 
             out += 8;
             in += 8;
+#elif HAS_NEON
+            vst1q_s16(out, vqsubq_s16(vld1q_s16(out), vld1q_s16(in)));
+
+            out += 8;
+            in += 8;
 #else
             for (i = 0; i < 8; i++) {
                 sample = *out - *in++;
@@ -628,7 +635,6 @@ void aMixImpl(uint8_t flags, int16_t gain, uint16_t in_addr, uint16_t out_addr) 
             nbytes -= 8 * sizeof(int16_t);
         }
     }
-#endif
 
     while (nbytes > 0) {
 #if HAS_SSE41
@@ -643,11 +649,20 @@ void aMixImpl(uint8_t flags, int16_t gain, uint16_t in_addr, uint16_t out_addr) 
         out += 8;
         in += 8;
 #elif HAS_NEON
+        // same math as the C path: (out * 0x7fff + in * gain + 0x4000) >> 15, clamped.
+        // the old out + vqrdmulh(in, gain) skipped the 0x7fff scale on out and rounded
+        // separately (off by 1-2 LSB on every sample, accumulating in the reverb feedback
+        // loop; crackle on the Miyoo, TEST14)
         int16x8_t out1, in1;
+        int32x4_t acc_lo, acc_hi;
         out1 = vld1q_s16(out);
         in1 = vld1q_s16(in);
 
-        out1 = vqaddq_s16(out1, vqrdmulhq_n_s16(in1, gain));
+        acc_lo = vmull_n_s16(vget_low_s16(out1), 0x7fff);
+        acc_hi = vmull_n_s16(vget_high_s16(out1), 0x7fff);
+        acc_lo = vmlal_n_s16(acc_lo, vget_low_s16(in1), gain);
+        acc_hi = vmlal_n_s16(acc_hi, vget_high_s16(in1), gain);
+        out1 = vcombine_s16(vqrshrn_n_s32(acc_lo, 15), vqrshrn_n_s32(acc_hi, 15));
 
         vst1q_s16(out, out1);
 

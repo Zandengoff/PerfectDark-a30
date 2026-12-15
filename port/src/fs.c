@@ -218,6 +218,41 @@ s32 fsFileLoadTo(const char *name, void *dst, u32 dstSize)
 	return size;
 }
 
+#ifdef PLATFORM_MIYOO
+#include <sys/mman.h>
+#include <fcntl.h>
+#include <unistd.h>
+/* Map a whole file copy-on-write instead of reading it into the heap: the device has ~64 MB for
+ * Linux and the ROM is 32 MB. Pages are read from the card on first touch; the segments the game
+ * byteswaps in place become private (anonymous) pages, the rest stay clean and droppable. */
+void *fsFileMap(const char *name, u32 *outSize)
+{
+	const char *fullName = fsFullPath(name);
+	const int fd = open(fullName, O_RDONLY);
+	if (fd < 0) {
+		sysLogPrintf(LOG_ERROR, "fsFileMap: could not find file: %s", fullName);
+		return NULL;
+	}
+	const off_t size = lseek(fd, 0, SEEK_END);
+	if (size <= 0) {
+		close(fd);
+		return NULL;
+	}
+	extern void *pdFixedMapRom(int fd, size_t size); // port/miyoo/pd_fixed.c: at a fixed address (save states)
+	void *p = pdFixedMapRom(fd, (size_t)size);
+	if (!p) p = mmap(NULL, (size_t)size, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0);
+	close(fd);
+	if (p == MAP_FAILED) {
+		sysLogPrintf(LOG_ERROR, "fsFileMap: mmap failed for %s", fullName);
+		return NULL;
+	}
+	if (outSize) {
+		*outSize = (u32)size;
+	}
+	return p;
+}
+#endif
+
 void *fsFileLoad(const char *name, u32 *outSize)
 {
 	const char *fullName = fsFullPath(name);

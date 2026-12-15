@@ -1,4 +1,6 @@
 #include <stdio.h>
+#include <cstring>
+#include <cstdlib>
 #include <SDL.h>
 #include <unistd.h>
 #include <time.h>
@@ -9,9 +11,37 @@
 #include "gfx_window_manager_api.h"
 #include "gfx_screen_config.h"
 
-static SDL_Window* wnd;
-static SDL_GLContext ctx;
-static SDL_Renderer* renderer;
+#if defined(MIYOO_A30)
+#include <GLES2/gl2.h>
+#include <GLES2/gl2ext.h>
+#ifndef GL_DEPTH_STENCIL_ATTACHMENT
+#define GL_DEPTH_STENCIL_ATTACHMENT 0x821A
+#endif
+#ifndef GL_DEPTH24_STENCIL8_OES
+#define GL_DEPTH24_STENCIL8_OES 0x88F1
+#endif
+#define A30_PANEL_W 480
+#define A30_PANEL_H 640
+#define A30_GAME_W 640
+#define A30_GAME_H 480
+extern "C" void controller_handheld_key(int sym, int down);
+extern "C" void a30_menu_run(void);
+extern "C" void port_request_exit(void);
+extern "C" void savestate_request_exit_save(void);
+extern "C" int handheld_power_pending(void);
+#endif
+
+#if defined(MIYOO_A30)
+/* Window/context and GL object names belong to this process, never to a save
+ * state written by another process. */
+#define A30_SDL_NOSAVE __attribute__((section("dontsave")))
+#else
+#define A30_SDL_NOSAVE
+#endif
+
+static SDL_Window* wnd A30_SDL_NOSAVE;
+static SDL_GLContext ctx A30_SDL_NOSAVE;
+static SDL_Renderer* renderer A30_SDL_NOSAVE;
 static int sdl_to_lus_table[512];
 static bool vsync_enabled = true;
 // OTRTODO: These are redundant. Info can be queried from SDL.
@@ -29,6 +59,420 @@ static uint64_t qpc_freq;
 
 #define FRAME_INTERVAL_US_NUMERATOR 1000000
 #define FRAME_INTERVAL_US_DENOMINATOR (target_fps)
+
+#if defined(MIYOO_A30)
+static GLuint sScreenFbo A30_SDL_NOSAVE;
+static GLuint sScreenTex A30_SDL_NOSAVE;
+static GLuint sScreenRbo A30_SDL_NOSAVE;
+static GLuint sScreenDepthRbo A30_SDL_NOSAVE;
+static GLuint sScreenStencilRbo A30_SDL_NOSAVE;
+static GLuint sPresentProg A30_SDL_NOSAVE;
+static GLuint sPresentVbo A30_SDL_NOSAVE;
+static GLuint sPresentVao A30_SDL_NOSAVE;
+static GLint sPresentPosLoc A30_SDL_NOSAVE = -1;
+static GLint sPresentUvLoc A30_SDL_NOSAVE = -1;
+static GLint sPresentSamplerLoc A30_SDL_NOSAVE = -1;
+static bool sScreenReady A30_SDL_NOSAVE;
+
+typedef void (*a30_gen_vao_fn)(GLsizei, GLuint*);
+typedef void (*a30_bind_vao_fn)(GLuint);
+static a30_gen_vao_fn sGenVao A30_SDL_NOSAVE;
+static a30_bind_vao_fn sBindVao A30_SDL_NOSAVE;
+
+static void a30_gen_vao(GLsizei n, GLuint *arrays) {
+    if (sGenVao != nullptr) {
+        sGenVao(n, arrays);
+    } else {
+        for (GLsizei i = 0; i < n; ++i) {
+            arrays[i] = 0;
+        }
+    }
+}
+
+static void a30_bind_vao(GLuint array) {
+    if (sBindVao != nullptr) {
+        sBindVao(array);
+    }
+}
+
+static GLuint a30_compile_shader(GLenum type, const char *source)
+{
+    GLuint shader = glCreateShader(type);
+    glShaderSource(shader, 1, &source, nullptr);
+    glCompileShader(shader);
+    GLint ok = GL_FALSE;
+    glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
+    if (ok != GL_TRUE) {
+        char log[1024] = {};
+        GLsizei len = 0;
+        glGetShaderInfoLog(shader, sizeof(log) - 1, &len, log);
+        sysLogPrintf(LOG_ERROR, "A30 present shader compile failed: %s", log);
+        glDeleteShader(shader);
+        return 0;
+    }
+    return shader;
+}
+
+static void a30_create_screen_framebuffer(void)
+{
+    while (glGetError() != GL_NO_ERROR) {
+    }
+
+    glGenTextures(1, &sScreenTex);
+    glBindTexture(GL_TEXTURE_2D, sScreenTex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, A30_GAME_W, A30_GAME_H, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindTexture(GL_TEXTURE_2D, 0);
+
+    bool packedOk = true;
+    glGenRenderbuffers(1, &sScreenRbo);
+    glBindRenderbuffer(GL_RENDERBUFFER, sScreenRbo);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8_OES, A30_GAME_W, A30_GAME_H);
+    {
+        GLint rbW = 0, rbH = 0;
+        glGetRenderbufferParameteriv(GL_RENDERBUFFER, GL_RENDERBUFFER_WIDTH, &rbW);
+        glGetRenderbufferParameteriv(GL_RENDERBUFFER, GL_RENDERBUFFER_HEIGHT, &rbH);
+        if (glGetError() != GL_NO_ERROR || rbW < A30_GAME_W || rbH < A30_GAME_H) {
+            packedOk = false;
+        }
+    }
+    glBindRenderbuffer(GL_RENDERBUFFER, 0);
+
+    glGenFramebuffers(1, &sScreenFbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, sScreenFbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, sScreenTex, 0);
+
+    if (packedOk) {
+        while (glGetError() != GL_NO_ERROR) {
+        }
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, sScreenRbo);
+        if (glGetError() != GL_NO_ERROR) {
+            packedOk = false;
+        }
+    }
+
+    if (!packedOk) {
+        const char *exts = (const char *)glGetString(GL_EXTENSIONS);
+        const GLenum depthFormat =
+            (exts != nullptr && strstr(exts, "GL_OES_depth24") != nullptr) ? (GLenum)0x81A6 : (GLenum)GL_DEPTH_COMPONENT16;
+        glGenRenderbuffers(1, &sScreenDepthRbo);
+        glBindRenderbuffer(GL_RENDERBUFFER, sScreenDepthRbo);
+        glRenderbufferStorage(GL_RENDERBUFFER, depthFormat, A30_GAME_W, A30_GAME_H);
+        glBindRenderbuffer(GL_RENDERBUFFER, 0);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, sScreenDepthRbo);
+
+        glGenRenderbuffers(1, &sScreenStencilRbo);
+        glBindRenderbuffer(GL_RENDERBUFFER, sScreenStencilRbo);
+        glRenderbufferStorage(GL_RENDERBUFFER, GL_STENCIL_INDEX8, A30_GAME_W, A30_GAME_H);
+        glBindRenderbuffer(GL_RENDERBUFFER, 0);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_STENCIL_ATTACHMENT, GL_RENDERBUFFER, sScreenStencilRbo);
+    }
+
+    const GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+    if (status != GL_FRAMEBUFFER_COMPLETE) {
+        sysLogPrintf(LOG_ERROR, "A30 screen framebuffer incomplete: 0x%x", (unsigned)status);
+    } else {
+        sysLogPrintf(LOG_NOTE, "A30 screen framebuffer ready (packed depth-stencil=%d)", packedOk ? 1 : 0);
+    }
+
+    glViewport(0, 0, A30_GAME_W, A30_GAME_H);
+    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    sScreenReady = (status == GL_FRAMEBUFFER_COMPLETE);
+}
+
+static void a30_create_present_program(void)
+{
+    static const char *vsSrc =
+        "#version 100\n"
+        "attribute vec2 aPos;\n"
+        "attribute vec2 aUv;\n"
+        "varying vec2 vUv;\n"
+        "void main() {\n"
+        "    vUv = aUv;\n"
+        "    gl_Position = vec4(aPos, 0.0, 1.0);\n"
+        "}\n";
+    static const char *fsSrc =
+        "#version 100\n"
+        "precision mediump float;\n"
+        "varying vec2 vUv;\n"
+        "uniform sampler2D s;\n"
+        "void main() {\n"
+        "    gl_FragColor = texture2D(s, vUv);\n"
+        "}\n";
+
+    GLuint vs = a30_compile_shader(GL_VERTEX_SHADER, vsSrc);
+    GLuint fs = a30_compile_shader(GL_FRAGMENT_SHADER, fsSrc);
+    if (vs == 0 || fs == 0) {
+        if (vs != 0) {
+            glDeleteShader(vs);
+        }
+        if (fs != 0) {
+            glDeleteShader(fs);
+        }
+        return;
+    }
+
+    sPresentProg = glCreateProgram();
+    glAttachShader(sPresentProg, vs);
+    glAttachShader(sPresentProg, fs);
+    glLinkProgram(sPresentProg);
+    glDeleteShader(vs);
+    glDeleteShader(fs);
+
+    GLint ok = GL_FALSE;
+    glGetProgramiv(sPresentProg, GL_LINK_STATUS, &ok);
+    if (ok != GL_TRUE) {
+        char log[1024] = {};
+        GLsizei len = 0;
+        glGetProgramInfoLog(sPresentProg, sizeof(log) - 1, &len, log);
+        sysLogPrintf(LOG_ERROR, "A30 present program link failed: %s", log);
+        glDeleteProgram(sPresentProg);
+        sPresentProg = 0;
+        return;
+    }
+
+    sPresentPosLoc = glGetAttribLocation(sPresentProg, "aPos");
+    sPresentUvLoc = glGetAttribLocation(sPresentProg, "aUv");
+    sPresentSamplerLoc = glGetUniformLocation(sPresentProg, "s");
+
+    /* A -90 degree turn onto the 480x640 portrait panel.  The uv table is the
+     * one PaperBoat's A30 present pass settled on; if the picture reads
+     * upside-down on the device, transpose the uv column. */
+    static const GLfloat quad[] = {
+        -1.0f, -1.0f, 0.0f, 1.0f,
+         1.0f, -1.0f, 0.0f, 0.0f,
+        -1.0f,  1.0f, 1.0f, 1.0f,
+         1.0f,  1.0f, 1.0f, 0.0f,
+    };
+
+    a30_gen_vao(1, &sPresentVao);
+    glGenBuffers(1, &sPresentVbo);
+    a30_bind_vao(sPresentVao);
+    glBindBuffer(GL_ARRAY_BUFFER, sPresentVbo);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(quad), quad, GL_STATIC_DRAW);
+    if (sPresentPosLoc >= 0) {
+        glEnableVertexAttribArray((GLuint)sPresentPosLoc);
+        glVertexAttribPointer((GLuint)sPresentPosLoc, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(GLfloat), (const void *)0);
+    }
+    if (sPresentUvLoc >= 0) {
+        glEnableVertexAttribArray((GLuint)sPresentUvLoc);
+        glVertexAttribPointer((GLuint)sPresentUvLoc, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(GLfloat),
+                              (const void *)(2 * sizeof(GLfloat)));
+    }
+    a30_bind_vao(0);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+}
+
+static GLuint sUiTex A30_SDL_NOSAVE;
+static uint8_t *sUiPixels A30_SDL_NOSAVE;
+static int sUiTexW A30_SDL_NOSAVE;
+static int sUiTexH A30_SDL_NOSAVE;
+
+extern "C" void a30_present_ui_surface(SDL_Surface *surface)
+{
+    if (surface == nullptr || surface->pixels == nullptr || sPresentProg == 0) {
+        return;
+    }
+
+    const int w = surface->w;
+    const int h = surface->h;
+    if (sUiTex == 0) {
+        glGenTextures(1, &sUiTex);
+    }
+    const bool newUiTexture = (sUiTexW != w || sUiTexH != h || sUiPixels == nullptr);
+    if (newUiTexture) {
+        free(sUiPixels);
+        sUiPixels = (uint8_t *)malloc((size_t)w * (size_t)h * 4u);
+        sUiTexW = w;
+        sUiTexH = h;
+    }
+    if (sUiPixels == nullptr) {
+        return;
+    }
+
+    if (SDL_MUSTLOCK(surface)) {
+        SDL_LockSurface(surface);
+    }
+    if (surface->format->BitsPerPixel == 32) {
+        const uint32_t *src = (const uint32_t *)surface->pixels;
+        const int pitch = surface->pitch / 4;
+        for (int y = 0; y < h; ++y) {
+            const uint32_t *row = src + (size_t)y * (size_t)pitch;
+            /* SDL surfaces start at the top; GL textures start at the bottom. */
+            uint8_t *dst = sUiPixels + (size_t)(h - 1 - y) * (size_t)w * 4u;
+            for (int x = 0; x < w; ++x) {
+                const uint32_t p = row[x];
+                dst[x * 4 + 0] = (uint8_t)((p >> 16) & 0xff);
+                dst[x * 4 + 1] = (uint8_t)((p >> 8) & 0xff);
+                dst[x * 4 + 2] = (uint8_t)(p & 0xff);
+                dst[x * 4 + 3] = 0xff;
+            }
+        }
+    } else if (surface->format->BitsPerPixel == 16) {
+        const uint16_t *src = (const uint16_t *)surface->pixels;
+        const int pitch = surface->pitch / 2;
+        for (int y = 0; y < h; ++y) {
+            const uint16_t *row = src + (size_t)y * (size_t)pitch;
+            uint8_t *dst = sUiPixels + (size_t)(h - 1 - y) * (size_t)w * 4u;
+            for (int x = 0; x < w; ++x) {
+                const uint16_t p = row[x];
+                dst[x * 4 + 0] = (uint8_t)((p >> 11) << 3);
+                dst[x * 4 + 1] = (uint8_t)(((p >> 5) & 0x3f) << 2);
+                dst[x * 4 + 2] = (uint8_t)((p & 0x1f) << 3);
+                dst[x * 4 + 3] = 0xff;
+            }
+        }
+    } else {
+        if (SDL_MUSTLOCK(surface)) {
+            SDL_UnlockSurface(surface);
+        }
+        return;
+    }
+    if (SDL_MUSTLOCK(surface)) {
+        SDL_UnlockSurface(surface);
+    }
+
+    GLint prevFbo = 0, prevProgram = 0, prevBuffer = 0, prevVao = 0;
+    GLint prevTexture = 0, prevActiveTexture = GL_TEXTURE0;
+    GLint prevViewport[4] = { 0, 0, 0, 0 };
+    const GLboolean wasDepthTest = glIsEnabled(GL_DEPTH_TEST);
+    const GLboolean wasCullFace = glIsEnabled(GL_CULL_FACE);
+    const GLboolean wasBlend = glIsEnabled(GL_BLEND);
+    const GLboolean wasScissor = glIsEnabled(GL_SCISSOR_TEST);
+
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prevFbo);
+    glGetIntegerv(GL_CURRENT_PROGRAM, &prevProgram);
+    glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &prevBuffer);
+    glGetIntegerv(GL_VERTEX_ARRAY_BINDING_OES, &prevVao);
+    glGetIntegerv(GL_ACTIVE_TEXTURE, &prevActiveTexture);
+    glGetIntegerv(GL_VIEWPORT, prevViewport);
+
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glViewport(0, 0, A30_PANEL_W, A30_PANEL_H);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_CULL_FACE);
+    glDisable(GL_SCISSOR_TEST);
+    glDisable(GL_BLEND);
+
+    glUseProgram(sPresentProg);
+    glActiveTexture(GL_TEXTURE0);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &prevTexture);
+    glBindTexture(GL_TEXTURE_2D, sUiTex);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    if (newUiTexture) {
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, sUiPixels);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    } else {
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, sUiPixels);
+    }
+    glUniform1i(sPresentSamplerLoc, 0);
+    a30_bind_vao(sPresentVao);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+
+    a30_bind_vao((GLuint)prevVao);
+    glBindBuffer(GL_ARRAY_BUFFER, (GLuint)prevBuffer);
+    glBindTexture(GL_TEXTURE_2D, (GLuint)prevTexture);
+    glActiveTexture((GLenum)prevActiveTexture);
+    glUseProgram((GLuint)prevProgram);
+    if (wasBlend) {
+        glEnable(GL_BLEND);
+    }
+    if (wasScissor) {
+        glEnable(GL_SCISSOR_TEST);
+    }
+    if (wasCullFace) {
+        glEnable(GL_CULL_FACE);
+    }
+    if (wasDepthTest) {
+        glEnable(GL_DEPTH_TEST);
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)prevFbo);
+    glViewport(prevViewport[0], prevViewport[1], prevViewport[2], prevViewport[3]);
+    SDL_GL_SwapWindow(wnd);
+}
+
+static void a30_present(void)
+{
+    if (!sScreenReady || sPresentProg == 0) {
+        return;
+    }
+
+    GLint prevFbo = 0, prevProgram = 0, prevBuffer = 0, prevVao = 0;
+    GLint prevTexture = 0, prevActiveTexture = GL_TEXTURE0;
+    GLint prevViewport[4] = { 0, 0, 0, 0 };
+    GLint prevBlendSrc = GL_SRC_ALPHA, prevBlendDst = GL_ONE_MINUS_SRC_ALPHA;
+    GLint prevBlendSrcA = GL_SRC_ALPHA, prevBlendDstA = GL_ONE_MINUS_SRC_ALPHA;
+    const GLboolean wasDepthTest = glIsEnabled(GL_DEPTH_TEST);
+    const GLboolean wasCullFace = glIsEnabled(GL_CULL_FACE);
+    const GLboolean wasBlend = glIsEnabled(GL_BLEND);
+    const GLboolean wasScissor = glIsEnabled(GL_SCISSOR_TEST);
+
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prevFbo);
+    glGetIntegerv(GL_CURRENT_PROGRAM, &prevProgram);
+    glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &prevBuffer);
+    glGetIntegerv(GL_VERTEX_ARRAY_BINDING_OES, &prevVao);
+    glGetIntegerv(GL_ACTIVE_TEXTURE, &prevActiveTexture);
+    glGetIntegerv(GL_VIEWPORT, prevViewport);
+    glGetIntegerv(GL_BLEND_SRC_RGB, &prevBlendSrc);
+    glGetIntegerv(GL_BLEND_DST_RGB, &prevBlendDst);
+    glGetIntegerv(GL_BLEND_SRC_ALPHA, &prevBlendSrcA);
+    glGetIntegerv(GL_BLEND_DST_ALPHA, &prevBlendDstA);
+
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glViewport(0, 0, A30_PANEL_W, A30_PANEL_H);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_CULL_FACE);
+    glDisable(GL_SCISSOR_TEST);
+    glDisable(GL_BLEND);
+
+    glUseProgram(sPresentProg);
+    glActiveTexture(GL_TEXTURE0);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &prevTexture);
+    glBindTexture(GL_TEXTURE_2D, sScreenTex);
+    glUniform1i(sPresentSamplerLoc, 0);
+    a30_bind_vao(sPresentVao);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+
+    a30_bind_vao((GLuint)prevVao);
+    glBindBuffer(GL_ARRAY_BUFFER, (GLuint)prevBuffer);
+    glBindTexture(GL_TEXTURE_2D, (GLuint)prevTexture);
+    glActiveTexture((GLenum)prevActiveTexture);
+    glUseProgram((GLuint)prevProgram);
+    glBlendFuncSeparate((GLenum)prevBlendSrc, (GLenum)prevBlendDst, (GLenum)prevBlendSrcA, (GLenum)prevBlendDstA);
+    if (wasBlend) {
+        glEnable(GL_BLEND);
+    }
+    if (wasScissor) {
+        glEnable(GL_SCISSOR_TEST);
+    }
+    if (wasCullFace) {
+        glEnable(GL_CULL_FACE);
+    }
+    if (wasDepthTest) {
+        glEnable(GL_DEPTH_TEST);
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)prevFbo);
+    glViewport(prevViewport[0], prevViewport[1], prevViewport[2], prevViewport[3]);
+}
+
+static uint32_t gfx_sdl_get_screen_framebuffer(void)
+{
+    return sScreenFbo;
+}
+
+static uint32_t gfx_sdl_get_screen_texture(void)
+{
+    return sScreenTex;
+}
+#endif
 
 static int32_t gfx_sdl_get_maximized_state(void) {
     return (int32_t)maximized_state;
@@ -81,6 +525,52 @@ static void gfx_sdl_get_active_window_refresh_rate(uint32_t* refresh_rate) {
 static void gfx_sdl_init(const struct GfxWindowInitSettings *set) {
     window_width = set->width;
     window_height = set->height;
+
+#if defined(MIYOO_A30)
+    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT_JOYSTICK) != 0) {
+        sysFatalError("Could not init SDL:\n%s", SDL_GetError());
+    }
+    SDL_ShowCursor(SDL_DISABLE);
+    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 16);
+    SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 8);
+    SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+
+    Uint32 a30_flags = SDL_WINDOW_SHOWN | SDL_WINDOW_OPENGL;
+    if (set->fullscreen) {
+        a30_flags |= SDL_WINDOW_FULLSCREEN;
+        fullscreen_state = true;
+    }
+    wnd = SDL_CreateWindow(set->title, SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED,
+                           A30_PANEL_W, A30_PANEL_H, a30_flags);
+    if (wnd == nullptr) {
+        sysFatalError("Could not open the A30 SDL window:\n%s", SDL_GetError());
+    }
+    ctx = SDL_GL_CreateContext(wnd);
+    if (ctx == nullptr) {
+        sysFatalError("Could not create the A30 GLES2 context:\n%s", SDL_GetError());
+    }
+    SDL_GL_MakeCurrent(wnd, ctx);
+    SDL_GL_SetSwapInterval(1);
+
+    window_width = set->width;
+    window_height = set->height;
+
+    const char *a30_glver_str = (const char *)glGetString(GL_VERSION);
+    const char *a30_glren = (const char *)glGetString(GL_RENDERER);
+    sysLogPrintf(LOG_NOTE, "A30 GLES2 context: %s / %s", a30_glren ? a30_glren : "?", a30_glver_str ? a30_glver_str : "?");
+
+    sGenVao = (a30_gen_vao_fn)SDL_GL_GetProcAddress("glGenVertexArraysOES");
+    sBindVao = (a30_bind_vao_fn)SDL_GL_GetProcAddress("glBindVertexArrayOES");
+
+    a30_create_screen_framebuffer();
+    a30_create_present_program();
+
+    qpc_freq = SDL_GetPerformanceFrequency();
+    return;
+#endif
 
 #ifdef SDL_HINT_VIDEO_HIGHDPI_DISABLED
     if (!set->allow_hidpi) {
@@ -279,12 +769,21 @@ static void gfx_sdl_set_closest_resolution(int32_t width, int32_t height, bool s
 }
 
 static void gfx_sdl_set_dimensions(uint32_t width, uint32_t height, int32_t posX, int32_t posY) {
+#if defined(MIYOO_A30)
+    SDL_SetWindowSize(wnd, A30_PANEL_W, A30_PANEL_H);
+#else
     SDL_SetWindowSize(wnd, width, height);
+#endif
     SDL_SetWindowPosition(wnd, posX, posY);
 }
 
 static void gfx_sdl_get_dimensions(uint32_t* width, uint32_t* height, int32_t* posX, int32_t* posY) {
+#if defined(MIYOO_A30)
+    *width = (uint32_t)window_width;
+    *height = (uint32_t)window_height;
+#else
     SDL_GL_GetDrawableSize(wnd, static_cast<int*>((void*)width), static_cast<int*>((void*)height));
+#endif
     SDL_GetWindowPosition(wnd, static_cast<int*>(posX), static_cast<int*>(posY));
 }
 
@@ -292,6 +791,21 @@ static void gfx_sdl_handle_events(void) {
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
         switch (event.type) {
+#if defined(MIYOO_A30)
+            case SDL_KEYDOWN:
+                if (event.key.keysym.sym == SDLK_ESCAPE) {
+                    a30_menu_run();
+                } else {
+                    controller_handheld_key(event.key.keysym.sym, 1);
+                }
+                break;
+            case SDL_KEYUP:
+                controller_handheld_key(event.key.keysym.sym, 0);
+                break;
+            case SDL_QUIT:
+                port_request_exit();
+                break;
+#else
             case SDL_KEYDOWN:
                 if (event.key.keysym.sym == SDLK_RETURN && (event.key.keysym.mod & KMOD_ALT)) {
                     // alt-enter received, switch fullscreen state
@@ -314,8 +828,14 @@ static void gfx_sdl_handle_events(void) {
             case SDL_QUIT:
                 exit(0);
                 break;
+#endif
         }
     }
+#if defined(MIYOO_A30)
+    if (handheld_power_pending()) {
+        savestate_request_exit_save();
+    }
+#endif
 }
 
 static bool gfx_sdl_start_frame(void) {
@@ -357,6 +877,9 @@ static void gfx_sdl_swap_buffers_begin(void) {
     if (target_fps) {
         sync_framerate_with_timer();
     }
+#if defined(MIYOO_A30)
+    a30_present();
+#endif
     SDL_GL_SwapWindow(wnd);
 }
 
@@ -460,4 +983,11 @@ struct GfxWindowManagerAPI gfx_sdl = {
     gfx_sdl_set_window_title,
     gfx_sdl_get_swap_interval,
     gfx_sdl_set_swap_interval,
+#if defined(MIYOO_A30)
+    gfx_sdl_get_screen_framebuffer,
+    gfx_sdl_get_screen_texture,
+#else
+    nullptr,
+    nullptr,
+#endif
 };

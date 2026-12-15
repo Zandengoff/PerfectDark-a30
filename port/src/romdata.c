@@ -185,14 +185,25 @@ static inline void romdataWrongRomError(const char *fmt, ...)
 	vsnprintf(reason, sizeof(reason), fmt, args);
 	va_end(args);
 
+#ifdef PLATFORM_MIYOO
+	sysFatalError("Wrong ROM file: %s\n%s\nThis port needs Perfect Dark (USA) Rev 1.\nTo look for your ROM again, put a file named rebuild in App/PerfectDark/data.", romName, reason);
+#else
 	sysFatalError("Wrong ROM file.\n%s\nEnsure that you have the correct " ROMDATA_ROM_DESC " ROM in z64 format.", reason);
+#endif
 }
 
 static inline void romdataLoadRom(void)
 {
 	sysLogPrintf(LOG_NOTE, "ROM file: %s", romName);
 
+#ifdef PLATFORM_MIYOO
+	// pd_card.c found it (rom.z64 in the game's folder, the checked copy in the save folder, or the
+	// card's dump in any byte order, SHA-1 checked and copied in z64 order), unless --rom-file named one.
+	// Mapped for the whole run, never swapped in memory: always a z64 file.
+	g_RomFile = fsFileMap(romName, &g_RomFileSize);
+#else
 	g_RomFile = fsFileLoad(romName, &g_RomFileSize);
+#endif
 
 	if (!g_RomFile) {
 		sysFatalError("Could not open ROM file %s.\nEnsure that it is in the %s directory.", romName, fsFullPath(""));
@@ -385,6 +396,19 @@ s32 romdataInit(void)
 	if (altRomName) {
 		romName = altRomName;
 	}
+#ifdef PLATFORM_MIYOO
+	else {
+		extern const char *pdCardRom(void); // port/miyoo/pd_card.c
+		romName = pdCardRom();
+	}
+#endif
+
+#ifdef PLATFORM_MIYOO
+	// the data segment, fonts and audio banks made here are pointed at by save states: from a pool at a
+	// fixed address (port/miyoo/pd_fixed.c), as the ROM mapping
+	extern void pdFixedPoolBegin(void);
+	pdFixedPoolBegin();
+#endif
 
 	romdataLoadRom();
 
@@ -395,6 +419,11 @@ s32 romdataInit(void)
 
 	// load file table from the files segment
 	romdataInitFiles();
+
+#ifdef PLATFORM_MIYOO
+	extern void pdFixedPoolEnd(void);
+	pdFixedPoolEnd();
+#endif
 
 	sysLogPrintf(LOG_NOTE, "romdataInit: loaded rom, size = %u", g_RomFileSize);
 
@@ -600,6 +629,14 @@ u32 romdataFileGetEstimatedSize(const u32 size, const u32 loadtype)
 	case LOADTYPE_GUN: return (u32)(size * 1.7f);
 	default:
 		sysLogPrintf(LOG_WARNING, "romdataFileGetEstimatedSize: wrong loadtype %d", loadtype);
+	}
+#elif defined(PLATFORM_MIYOO)
+	// setup and pads files get their sections 8-aligned on ARM (preprocess/filesetup.c, filepads.c):
+	// room for that padding, in the buffer the game allocates (file.c) and the converter's
+	switch (loadtype) {
+	case LOADTYPE_SETUP:
+	case LOADTYPE_PADS:
+		return size + 64;
 	}
 #endif
 	return size;

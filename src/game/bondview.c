@@ -1,3 +1,4 @@
+#include <stdio.h>
 #include <ultra64.h>
 #include "constants.h"
 #include "game/dlights.h"
@@ -23,6 +24,17 @@
 #ifndef PLATFORM_N64
 #include "game/player.h"
 #include "video.h"
+#ifdef PLATFORM_MIYOO
+#if defined(TARGET_A30)
+// The GLES2 build (gfx_opengl.cpp / a30_platform.c) keeps real offscreen screen
+// copies with ordinary framebuffer ids; the software-renderer reference port kept
+// them at ids 100+ instead.
+#define videoFramebuffersSupported() (g_PrevFrameFb >= 0)
+#else
+// the soft renderer's screen copies (video_miyoo.c ids 100, 101): motion/zoom blur, camspy's lens
+#define videoFramebuffersSupported() (g_BlurFb >= 100 && g_PrevFrameFb >= 100)
+#endif
+#endif
 #endif
 
 #ifdef AVOID_UB
@@ -286,16 +298,32 @@ Gfx *bviewDrawMotionBlur(Gfx *gdl, u32 colour, u32 alpha)
 	var8007f844 = 0;
 
 #ifndef PLATFORM_N64
+#if defined(PLATFORM_MIYOO) && !defined(TARGET_A30)
+	// the soft renderer keeps a screen copy for this (video_miyoo.c ids 100+), not general targets
+	if (g_BlurFb < 100) {
+		return gdl;
+	}
+#else
 	if (!videoFramebuffersSupported()) {
 		return gdl;
 	}
+#endif
 
 	// capture fb at the end of this frame
 	g_BlurFbCapTimer = 0;
 
 	// don't render first blur frame as we haven't captured the fb yet
 	if (g_BlurFbDirty) {
+#ifdef PLATFORM_MIYOO
+		// The Miyoo renders in step with the game: while this display list is built the target still holds the
+		// last presented frame (the N64's front buffer), so take it now instead of skipping the frame. Skipped,
+		// the lockscreen repaint after the pause inventory (lv.c, g_Vars.lockscreen) drew only the clear: two
+		// black frames (TEST16 effects audit); the first frame of every blur was missing too.
+		videoCopyFramebuffer(g_BlurFb, 0, -1, -1);
+		g_BlurFbDirty = false;
+#else
 		return gdl;
+#endif
 	}
 #endif
 
@@ -494,7 +522,16 @@ Gfx *bviewDrawFilmInterlace(Gfx *gdl, u32 colour, u32 alpha)
 			tmpy += rngRandom() % 200;
 		}
 
+#ifdef PLATFORM_MIYOO
+		// The N64 always draws row y (a copy of row tmpy); the PC port's fill moved to tmpy, leaving row y untinted
+		// (single rows in the scene's own colours, TEST16 audit). Row y always, the glitch row as well.
+		gDPFillRectangle(gdl++, viewleft, y, viewleft + viewwidth, y + 1);
+		if (tmpy != y) {
+			gDPFillRectangle(gdl++, viewleft, tmpy, viewleft + viewwidth, tmpy + 1);
+		}
+#else
 		gDPFillRectangle(gdl++, viewleft, tmpy, viewleft + viewwidth, tmpy + 1);
+#endif
 	}
 
 	gSPClearExtraGeometryModeEXT(gdl++, G_MODULATE_EXT);
@@ -534,7 +571,16 @@ Gfx *bviewDrawZoomBlur(Gfx *gdl, u32 colour, s32 alpha, f32 arg3, f32 arg4)
 
 	// don't render first blur frame as we haven't captured the fb yet
 	if (g_BlurFbDirty) {
+#ifdef PLATFORM_MIYOO
+		// The Miyoo renders in step with the game: while this display list is built the target still holds the
+		// last presented frame (the N64's front buffer), so take it now instead of skipping the frame. Skipped,
+		// the lockscreen repaint after the pause inventory (lv.c, g_Vars.lockscreen) drew only the clear: two
+		// black frames (TEST16 effects audit); the first frame of every blur was missing too.
+		videoCopyFramebuffer(g_BlurFb, 0, -1, -1);
+		g_BlurFbDirty = false;
+#else
 		return gdl;
+#endif
 	}
 #endif
 
@@ -708,6 +754,14 @@ Gfx *bviewDrawFisheye(Gfx *gdl, u32 colour, u32 alpha, s32 shuttertime60, s8 sta
 	if (var8007f840 >= 2) {
 		return gdl;
 	}
+
+#ifndef PLATFORM_N64
+	// Without a screen copy the lens has nothing to show: the masks below would
+	// black out the view, so leave the world visible instead.
+	if (!videoFramebuffersSupported()) {
+		return gdl;
+	}
+#endif
 
 	strcpy(var800a41c0, "blurGfxFisheye");
 

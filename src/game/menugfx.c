@@ -124,6 +124,13 @@ void menugfxCreateBlur(void)
 	}
 
 	g_ScaleX = 1;
+#elif defined(PLATFORM_MIYOO)
+	// no offscreen framebuffers on the soft renderer: the N64's way, the last frame averaged down
+	// into g_BlurBuffer (port/miyoo/video_miyoo.c); drawn below as a plain texture
+	if (g_BlurBuffer) {
+		videoCaptureBlur(g_BlurBuffer, BLURIMG_WIDTH, BLURIMG_HEIGHT);
+	}
+	g_ScaleX = 1;
 #else
 	if (g_MenuBlurFb < 0) {
 		g_MenuBlurFb = videoCreateFramebuffer(BLURIMG_WIDTH, BLURIMG_HEIGHT, true, false);
@@ -150,7 +157,7 @@ Gfx *menugfxRenderBgBlur(Gfx *gdl, u32 colour, s16 arg2, s16 arg3)
 		return menugfxRenderGradient(gdl, 0, 0, viGetWidth(), viGetHeight(), 0xff, 0xff, 0xff);
 	}
 
-#ifndef PLATFORM_N64
+#if !defined(PLATFORM_N64) && !defined(PLATFORM_MIYOO)
 	width = viGetWidth();
 	height = viGetHeight();
 	if (g_MenuBlurFb >= 0 && !g_MenuBlurDone) {
@@ -176,7 +183,7 @@ Gfx *menugfxRenderBgBlur(Gfx *gdl, u32 colour, s16 arg2, s16 arg3)
 			G_TX_NOMIRROR | G_TX_CLAMP, G_TX_NOMIRROR | G_TX_CLAMP,
 			G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
 
-#ifndef PLATFORM_N64
+#if !defined(PLATFORM_N64) && !defined(PLATFORM_MIYOO)
 	// LoadTextureBlock will set up the sizes, but we'll use the framebuffer instead of g_BlurBuffer
 	gDPSetFramebufferTextureEXT(gdl++, G_IM_FMT_RGBA, G_IM_SIZ_16b, width, g_MenuScreenFb);
 #endif

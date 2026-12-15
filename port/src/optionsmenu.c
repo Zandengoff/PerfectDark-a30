@@ -1037,6 +1037,7 @@ static MenuItemHandlerResult menuhandlerOverexposureScale(s32 operation, struct 
 }
 
 struct menuitem g_ExtendedVideoMenuItems[] = {
+#ifndef PLATFORM_MIYOO // no effect on the Miyoo build (window, GL, mouse, keyboard, controller hardware)
 	{
 		MENUITEMTYPE_CHECKBOX,
 		0,
@@ -1045,6 +1046,8 @@ struct menuitem g_ExtendedVideoMenuItems[] = {
 		0,
 		menuhandlerFullScreen,
 	},
+#endif
+#ifndef PLATFORM_MIYOO // no effect on the Miyoo build (window, GL, mouse, keyboard, controller hardware)
 	{
 		MENUITEMTYPE_DROPDOWN,
 		0,
@@ -1053,6 +1056,8 @@ struct menuitem g_ExtendedVideoMenuItems[] = {
 		0,
 		menuhandlerFullScreenMode,
 	},
+#endif
+#ifndef PLATFORM_MIYOO // no effect on the Miyoo build (window, GL, mouse, keyboard, controller hardware)
 	{
 		MENUITEMTYPE_DROPDOWN,
 		0,
@@ -1061,6 +1066,8 @@ struct menuitem g_ExtendedVideoMenuItems[] = {
 		0,
 		menuhandlerResolution,
 	},
+#endif
+#ifndef PLATFORM_MIYOO // no effect on the Miyoo build (window, GL, mouse, keyboard, controller hardware)
 	{
 		MENUITEMTYPE_CHECKBOX,
 		0,
@@ -1069,6 +1076,8 @@ struct menuitem g_ExtendedVideoMenuItems[] = {
 		0,
 		menuhandlerCenterWindow,
 	},
+#endif
+#ifndef PLATFORM_MIYOO // no effect on the Miyoo build (window, GL, mouse, keyboard, controller hardware)
 	{
 		MENUITEMTYPE_DROPDOWN,
 		0,
@@ -1077,6 +1086,7 @@ struct menuitem g_ExtendedVideoMenuItems[] = {
 		0,
 		menuhandlerMSAA,
 	},
+#endif
 	{
 		MENUITEMTYPE_SEPARATOR,
 		0,
@@ -1085,6 +1095,7 @@ struct menuitem g_ExtendedVideoMenuItems[] = {
 		0,
 		NULL,
 	},
+#ifndef PLATFORM_MIYOO // no effect on the Miyoo build (window, GL, mouse, keyboard, controller hardware)
 	{
 		MENUITEMTYPE_DROPDOWN,
 		0,
@@ -1093,6 +1104,8 @@ struct menuitem g_ExtendedVideoMenuItems[] = {
 		0,
 		menuhandlerVsync,
 	},
+#endif
+#ifndef PLATFORM_MIYOO // no effect on the Miyoo build (window, GL, mouse, keyboard, controller hardware)
 	{
 		MENUITEMTYPE_SLIDER,
 		0,
@@ -1101,6 +1114,7 @@ struct menuitem g_ExtendedVideoMenuItems[] = {
 		VIDEO_MAX_FPS,
 		menuhandlerFramerateLimit,
 	},
+#endif
 	{
 		MENUITEMTYPE_CHECKBOX,
 		0,
@@ -1109,6 +1123,7 @@ struct menuitem g_ExtendedVideoMenuItems[] = {
 		0,
 		menuhandlerUncapTickrate,
 	},
+#ifndef PLATFORM_MIYOO // no effect on the Miyoo build (window, GL, mouse, keyboard, controller hardware)
 	{
 		MENUITEMTYPE_CHECKBOX,
 		0,
@@ -1117,6 +1132,7 @@ struct menuitem g_ExtendedVideoMenuItems[] = {
 		0,
 		menuhandlerDisplayFPS,
 	},
+#endif
 	{
 		MENUITEMTYPE_SEPARATOR,
 		0,
@@ -1133,6 +1149,7 @@ struct menuitem g_ExtendedVideoMenuItems[] = {
 		0,
 		menuhandlerTexFilter,
 	},
+#ifndef PLATFORM_MIYOO // no effect on the Miyoo build (window, GL, mouse, keyboard, controller hardware)
 	{
 		MENUITEMTYPE_CHECKBOX,
 		0,
@@ -1141,6 +1158,8 @@ struct menuitem g_ExtendedVideoMenuItems[] = {
 		0,
 		menuhandlerTexFilter2D,
 	},
+#endif
+#ifndef PLATFORM_MIYOO // no effect on the Miyoo build (window, GL, mouse, keyboard, controller hardware)
 	{
 		MENUITEMTYPE_SLIDER,
 		0,
@@ -1149,6 +1168,8 @@ struct menuitem g_ExtendedVideoMenuItems[] = {
 		8,
 		menuhandlerAnisotropicFiltering,
 	},
+#endif
+#ifndef PLATFORM_MIYOO // no effect on the Miyoo build (window, GL, mouse, keyboard, controller hardware)
 	{
 		MENUITEMTYPE_CHECKBOX,
 		0,
@@ -1157,6 +1178,7 @@ struct menuitem g_ExtendedVideoMenuItems[] = {
 		0,
 		menuhandlerTexDetail,
 	},
+#endif
 	{
 		MENUITEMTYPE_SEPARATOR,
 		0,
@@ -1634,6 +1656,7 @@ struct menuitem g_ExtendedGameMenuItems[] = {
 		0,
 		menuhandlerCrosshairHealth,
 	},
+#ifndef PLATFORM_MIYOO // no effect on the Miyoo build (window, GL, mouse, keyboard, controller hardware)
 	{
 		MENUITEMTYPE_CHECKBOX,
 		0,
@@ -1642,6 +1665,7 @@ struct menuitem g_ExtendedGameMenuItems[] = {
 		0,
 		menuhandlerUseKeyReloads,
 	},
+#endif
 	{
 		MENUITEMTYPE_SEPARATOR,
 		0,
@@ -1962,6 +1986,7 @@ struct menuitem g_ExtendedMenuItems[] = {
 		0,
 		(void *)&g_ExtendedAudioMenuDialog,
 	},
+#ifndef PLATFORM_MIYOO // no effect on the Miyoo build (window, GL, mouse, keyboard, controller hardware)
 	{
 		MENUITEMTYPE_SELECTABLE,
 		0,
@@ -1970,6 +1995,8 @@ struct menuitem g_ExtendedMenuItems[] = {
 		0,
 		(void *)&g_ExtendedMouseMenuDialog,
 	},
+#endif
+#ifndef PLATFORM_MIYOO // no effect on the Miyoo build (window, GL, mouse, keyboard, controller hardware)
 	{
 		MENUITEMTYPE_SELECTABLE,
 		0,
@@ -1978,6 +2005,7 @@ struct menuitem g_ExtendedMenuItems[] = {
 		0,
 		menuhandlerOpenControllerMenu,
 	},
+#endif
 	{
 		MENUITEMTYPE_SELECTABLE,
 		0,
@@ -1986,6 +2014,7 @@ struct menuitem g_ExtendedMenuItems[] = {
 		0,
 		menuhandlerOpenGameMenu,
 	},
+#ifndef PLATFORM_MIYOO // no effect on the Miyoo build (window, GL, mouse, keyboard, controller hardware)
 	{
 		MENUITEMTYPE_SELECTABLE,
 		0,
@@ -1994,6 +2023,7 @@ struct menuitem g_ExtendedMenuItems[] = {
 		0,
 		menuhandlerOpenBindsMenu,
 	},
+#endif
 	{
 		MENUITEMTYPE_SEPARATOR,
 		0,

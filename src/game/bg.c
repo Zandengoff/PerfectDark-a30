@@ -48,6 +48,9 @@
 #include "system.h"
 #include "video.h"
 #include "platform.h"
+#ifdef PLATFORM_MIYOO
+#include "kit/savestate.h"
+#endif
 #endif
 
 #define BGCMD_END                               0x00
@@ -91,6 +94,66 @@ u8 *g_BgPrimaryData;
 u32 var800a4920;
 u32 g_BgSection3;
 struct room *g_Rooms;
+
+#ifdef PLATFORM_MIYOO
+/**
+ * Save states (port/miyoo/kit/savestate.c). The PC port allocates each loaded room's
+ * graphics and vertex batches with sysMemAlloc, outside the game heap a state holds,
+ * so a state's g_Rooms points at the writing run's copies: gone after a power cycle
+ * (resume crashed, TEST12) and possibly freed or reused in the same run.
+ *
+ * Before a load, the live run's room allocations are freed. They are tracked here,
+ * outside the state, because g_Rooms itself can't be trusted then: on the title and
+ * menu stages it still points into the last level's reused stage pool. After the load,
+ * if the restored stage has rooms, they are all marked unloaded without freeing
+ * (their pointers belong to the writer) and bgLoadRoom brings back the ones in view,
+ * as when the N64 collects rooms to make space.
+ */
+#define HH_ROOMS_TRACKED 1024
+static void *g_HhRoomGfx[HH_ROOMS_TRACKED] SAVESTATE_EXCLUDE;
+static void *g_HhRoomBatches[HH_ROOMS_TRACKED] SAVESTATE_EXCLUDE;
+
+static void hhTrackRoom(void **list, s32 roomnum, void *ptr)
+{
+	if (roomnum >= 0 && roomnum < HH_ROOMS_TRACKED) {
+		list[roomnum] = ptr;
+	}
+}
+
+void hh_game_load_begin(void)
+{
+	s32 i;
+
+	for (i = 0; i < HH_ROOMS_TRACKED; i++) {
+		if (g_HhRoomBatches[i]) {
+			sysMemFree(g_HhRoomBatches[i]);
+			g_HhRoomBatches[i] = NULL;
+		}
+
+		if (g_HhRoomGfx[i]) {
+			sysMemFree(g_HhRoomGfx[i]);
+			g_HhRoomGfx[i] = NULL;
+		}
+	}
+}
+
+void hh_game_load_end(void)
+{
+	s32 i;
+
+	if (!g_Rooms || g_Vars.stagenum >= STAGE_TITLE) {
+		return;
+	}
+
+	for (i = 0; i < g_Vars.roomcount; i++) {
+		g_Rooms[i].vtxbatches = NULL;
+		g_Rooms[i].gfxdata = NULL;
+		g_Rooms[i].loaded240 = 0;
+	}
+}
+#else
+#define hhTrackRoom(list, roomnum, ptr)
+#endif
 u8 *g_MpRoomVisibility;
 RoomNum g_BgForceOnscreenRooms[350];
 s32 g_BgNumForceOnscreenRooms;
@@ -2837,6 +2900,7 @@ void bgLoadRoom(s32 roomnum)
 #else
 	// allocate room data from heap to not take up mema space
 	allocation = sysMemAlloc(alloclen);
+	hhTrackRoom(g_HhRoomGfx, roomnum, allocation);
 #endif
 
 	if (allocation != NULL) {
@@ -3080,6 +3144,7 @@ void bgUnloadRoom(s32 roomnum)
 		memaFree(g_Rooms[roomnum].vtxbatches, size);
 #else
 		sysMemFree(g_Rooms[roomnum].vtxbatches);
+		hhTrackRoom(g_HhRoomBatches, roomnum, NULL);
 #endif
 		g_Rooms[roomnum].vtxbatches = NULL;
 	}
@@ -3090,6 +3155,7 @@ void bgUnloadRoom(s32 roomnum)
 		memaFree(g_Rooms[roomnum].gfxdata, size);
 #else
 		sysMemFree(g_Rooms[roomnum].gfxdata);
+		hhTrackRoom(g_HhRoomGfx, roomnum, NULL);
 #endif
 		g_Rooms[roomnum].gfxdata = NULL;
 	}
@@ -3107,6 +3173,7 @@ void bgUnloadAllRooms(void)
 		}
 	}
 }
+
 
 /**
  * Find rooms which were recently visible and not yet unloaded, and unload them
@@ -3463,6 +3530,7 @@ void bgFindRoomVtxBatches(s32 roomnum)
 			batches = memaAlloc((batchindex * sizeof(struct vtxbatch) + 0xf) & ~0xf);
 #else
 			batches = sysMemAlloc((batchindex * sizeof(struct vtxbatch) + 0xf) & ~0xf);
+			hhTrackRoom(g_HhRoomBatches, roomnum, batches);
 #endif
 
 			if (batches != NULL) {

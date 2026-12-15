@@ -1,3 +1,6 @@
+#ifdef PLATFORM_MIYOO
+#include <sched.h>
+#endif
 #include <stdlib.h>
 
 #include <ultra64.h>
@@ -341,7 +344,7 @@ void mainLoop(void)
 		g_StageNum = STAGE_4MBMENU;
 	}
 
-	rngSetSeed(osGetCount());
+	{ extern s32 sysFixClock(void); rngSetSeed(sysFixClock() ? 0x1234 : osGetCount()); }
 
 	// Outer loop - this is infinite because ending is never changed
 	while (!ending) {
@@ -460,6 +463,17 @@ void mainLoop(void)
 		if (argFindByPrefix(1, "-mpbots")) {
 			g_Vars.lvmpbotlevel = 1;
 		}
+#ifdef PLATFORM_MIYOO
+		// PD_TEST_SIMS=<n> (tests): the booted stage as a combat simulator match with n simulants
+		static s32 testSims = -1;
+		if (testSims < 0) {
+			const char *e = getenv("PD_TEST_SIMS");
+			testSims = e ? atoi(e) : 0;
+		}
+		if (testSims > 0 && g_StageNum < STAGE_TITLE && !g_Vars.mplayerisrunning) {
+			g_Vars.lvmpbotlevel = 1;
+		}
+#endif
 
 		if (g_Vars.coopplayernum >= 0 || g_Vars.antiplayernum >= 0) {
 			if (g_MpSetup.chrslots & 0xfff0) {
@@ -486,6 +500,13 @@ void mainLoop(void)
 			}
 
 			g_MpSetup.stagenum = g_StageNum;
+#ifdef PLATFORM_MIYOO
+			for (s32 i = 0; i < testSims && i < MAX_BOTS; i++) {
+				g_MpSetup.chrslots |= 1 << (4 + i);
+				g_BotConfigsArray[i].type = BOTTYPE_GENERAL;
+				g_BotConfigsArray[i].difficulty = BOTDIFF_NORMAL;
+			}
+#endif
 			mpReset();
 		}
 
@@ -500,13 +521,37 @@ void mainLoop(void)
 
 		while (g_MainChangeToStageNum < 0) {
 			const s32 cycles = osGetCount() - g_Vars.thisframestartt;
+			s32 ticked = false;
 			if (!g_Vars.mininc60 || (cycles >= g_Vars.mininc60 * CYCLES_PER_FRAME - CYCLES_PER_FRAME / 2)) {
 				schedStartFrame(&g_Sched);
 				mainTick();
 				schedEndFrame(&g_Sched);
+				ticked = true;
 			}
+#ifdef PLATFORM_MIYOO
+			// only while waiting for the next frame: a frame that ran late goes straight on (the Mini's
+			// sleeps can be far longer than the 100 us asked; TEST1's gameplay frames spent ~17 ms
+			// outside the render)
+			if (g_TickExtraSleep && !ticked) {
+#else
 			if (g_TickExtraSleep) {
+#endif
+#ifdef PLATFORM_MIYOO
+				// the Mini's kernel tick is ~10 ms: any sleep costs that much (TEST2's log: a 100 us sleep took
+				// 9.5 ms). Wait for the frame's start by yielding instead, sleeping only when over 12 ms remain.
+				extern u64 g_PerfSleepUs;
+				const u64 t0 = sysGetMicroseconds();
+				const s32 need = g_Vars.mininc60 * CYCLES_PER_FRAME - CYCLES_PER_FRAME / 2;
+				const s32 left = need - (s32)(osGetCount() - g_Vars.thisframestartt);
+				if (left > (s32)(OS_CPU_COUNTER / 1000 * 12)) {
+					sysSleep(EXTRA_SLEEP_TIME);
+				} else {
+					sched_yield();
+				}
+				g_PerfSleepUs += sysGetMicroseconds() - t0;
+#else
 				sysSleep(EXTRA_SLEEP_TIME);
+#endif
 			}
 		}
 

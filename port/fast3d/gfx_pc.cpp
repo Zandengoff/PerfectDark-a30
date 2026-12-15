@@ -26,6 +26,15 @@
 #include "platform.h"
 
 #include "gfx_pc.h"
+
+#if defined(MIYOO_A30)
+/* Renderer bookkeeping (STL nodes, GL ids) must survive a savestate load as the
+ * live objects they are; restoring the writer's pointers would free stale
+ * memory.  The game data is re-imported after the load. */
+#define A30_RENDERER_NOSAVE __attribute__((section("dontsave")))
+#else
+#define A30_RENDERER_NOSAVE
+#endif
 #include "gfx_cc.h"
 #include "gfx_window_manager_api.h"
 #include "gfx_rendering_api.h"
@@ -85,7 +94,7 @@ static struct {
     TextureCacheMap map;
     std::list<TextureCacheMapIter> lru;
     std::vector<uint32_t> free_texture_ids;
-} gfx_texture_cache;
+} gfx_texture_cache A30_RENDERER_NOSAVE;
 
 struct ColorCombiner {
     uint64_t shader_id0;
@@ -95,8 +104,8 @@ struct ColorCombiner {
     uint8_t shader_input_mapping[2][7];
 };
 
-static std::map<ColorCombinerKey, struct ColorCombiner> color_combiner_pool;
-static std::map<ColorCombinerKey, struct ColorCombiner>::iterator prev_combiner = color_combiner_pool.end();
+static std::map<ColorCombinerKey, struct ColorCombiner> color_combiner_pool A30_RENDERER_NOSAVE;
+static std::map<ColorCombinerKey, struct ColorCombiner>::iterator prev_combiner A30_RENDERER_NOSAVE = color_combiner_pool.end();
 
 static uint8_t* tex_upload_buffer = nullptr;
 
@@ -241,8 +250,8 @@ struct FBInfo {
 };
 
 static bool fbActive = 0;
-static std::map<int, FBInfo>::iterator active_fb;
-static std::map<int, FBInfo> framebuffers;
+static std::map<int, FBInfo>::iterator active_fb A30_RENDERER_NOSAVE;
+static std::map<int, FBInfo> framebuffers A30_RENDERER_NOSAVE;
 
 static constexpr float clampf(const float x, const float min, const float max) {
     return (x < min) ? min : (x > max) ? max : x;
@@ -2528,6 +2537,10 @@ static void gfx_run_dl(Gfx* cmd) {
             case G_RDPLOADSYNC:
             case G_RDPTILESYNC:
                 break;
+#if defined(TARGET_A30)
+            case 0x46: /* G_ARTPROBE_EXT: sun-depth probe; not implemented in GLES2 Fast3D yet */
+                break;
+#endif
             default:
                 sysFatalError("Unknown GBI opcode 0x%02x at %p.\nw0 %08x\nw1 %08x", opcode, cmd, cmd->words.w0, cmd->words.w1);
                 break;
@@ -2551,6 +2564,11 @@ extern "C" void gfx_init(const GfxInitSettings *settings) {
     gfx_rapi = settings->rapi;
     gfx_wapi->init(&settings->window_settings);
     gfx_rapi->init();
+#if defined(MIYOO_A30)
+    if (gfx_rapi->set_screen_framebuffer != nullptr) {
+        gfx_rapi->set_screen_framebuffer(gfx_wapi->get_screen_framebuffer(), gfx_wapi->get_screen_texture());
+    }
+#endif
     gfx_rapi->update_framebuffer_parameters(0, settings->window_settings.width, settings->window_settings.height, 1, false, true, true, true);
     gfx_current_dimensions.internal_mul = 1;
     gfx_current_game_window_viewport.width = gfx_current_dimensions.width = settings->window_settings.width;

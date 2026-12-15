@@ -1149,10 +1149,12 @@ static u32 convertSetup(u8 *dst, u8 *src, u32 srclen)
 	u32 srcpos = sizeof(*src_header);
 	u32 dstpos = sizeof(*dst_header);
 
+	dstpos = ALIGN8(dstpos); // section starts 8-aligned (ARM ldm/ldrd)
 	srcpos = src_header->ptr_props;
 	dst_header->props = (u32 *)(uintptr_t)dstpos;
 	dstpos += convertProps(&dst[dstpos], &src[srcpos]);
 
+	dstpos = ALIGN8(dstpos); // section starts 8-aligned (ARM ldm/ldrd)
 	srcpos = src_header->ptr_intro;
 	dst_header->intro = (s32 *)(uintptr_t)dstpos;
 	dstpos += convertIntro(&dst[dstpos], &src[srcpos]);
@@ -1160,14 +1162,17 @@ static u32 convertSetup(u8 *dst, u8 *src, u32 srclen)
 	// write the lists bytecodes before the ailists entries
 	dstpos = convertLists(dst, src, dstpos, src_header->ptr_ailists);
 
+	dstpos = ALIGN8(dstpos); // section starts 8-aligned (ARM ldm/ldrd)
 	srcpos = src_header->ptr_ailists;
 	dst_header->ailists = (struct ailist *)(uintptr_t)dstpos;
 	dstpos += convertAiLists(&dst[dstpos], &src[srcpos]);
 
+	dstpos = ALIGN8(dstpos); // section starts 8-aligned (ARM ldm/ldrd)
 	srcpos = src_header->ptr_paths;
 	dst_header->paths = (struct path *)(uintptr_t)dstpos;
 	dstpos += convertPaths(&dst[dstpos], &src[srcpos]);
 
+	dstpos = ALIGN8(dstpos); // section starts 8-aligned (ARM ldm/ldrd)
 	dstpos += convertPads((struct path*)&dst[(uintptr_t)dst_header->paths], dst, src, dstpos);
 
 	return dstpos;

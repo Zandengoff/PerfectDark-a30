@@ -41,6 +41,7 @@
 #include "game/propobj.h"
 #include "game/objectives.h"
 #include "bss.h"
+#include "game/artifact.h"
 #include "lib/collision.h"
 #include "lib/vi.h"
 #include "lib/joy.h"
@@ -10958,6 +10959,10 @@ void bgunRender(Gfx **gdlptr)
 
 #ifdef PLATFORM_N64 // TODO
 	gdl = zbufSaveArtifactDepths(gdl);
+#elif defined(PLATFORM_MIYOO)
+	if (artifactsSunZ()) {
+		gDPArtifactProbeEXT(gdl++, g_SchedWriteArtifactsIndex, 0);
+	}
 #endif
 	gdl = viPrepareZbuf(gdl);
 	gdl = vi0000b1d0(gdl);

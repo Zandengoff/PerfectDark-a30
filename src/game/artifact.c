@@ -183,6 +183,8 @@ s32 artifactsFloatToInt(f32 arg0)
 
 #ifndef PLATFORM_N64
 
+extern char *getenv(const char *);
+
 bool artifactTestLos(struct coord *spec, struct coord *roompos, s32 xi, s32 yi)
 {
 	s32 i = 0;
@@ -205,6 +207,84 @@ bool artifactTestLos(struct coord *spec, struct coord *roompos, s32 xi, s32 yi)
 	mtx4RotateVec(camGetProjectionMtxF(), &gundir2d, &gundir3d);
 
 	return shotTestLos(&gunpos2d, &gundir2d, &gunpos3d, &gundir3d, &endpos);
+}
+
+#endif
+
+#ifdef PLATFORM_MIYOO
+
+/**
+ * Sun flares by depth, as on the N64 (PD_SUNZ=0: the PC port's collision line of sight).
+ *
+ * The line of sight test only sees collision geometry, so a sun behind a wall with no collision
+ * (Skedar Ruins' intro: the two side suns behind the temple's fins) kept its full flare, where the
+ * N64 hides it. The software renderer has a real depth buffer, so the N64's method works here:
+ * G_ARTPROBE_EXT phase 0 samples it before the gun's depth clear (zbufSaveArtifactDepths' copy),
+ * phase 1 at the end of the frame (the scheduler's read), and the nearer of the two counts. A
+ * circle shows when that depth is still the clear value (the N64's 0xfffc): only sky is there.
+ * Light fixture glares keep the line of sight test.
+ */
+s32 artifactsSunZ(void)
+{
+	static s32 on = -1;
+
+#if defined(TARGET_A30)
+	/* The reference A30 port implements G_ARTPROBE_EXT in its software
+	 * renderer.  The GLES2 Fast3D path does not yet sample depth for sun
+	 * flares, so use the PC port's collision line-of-sight test (the same
+	 * result as PD_SUNZ=0) until the probe is implemented. */
+	on = 0;
+#else
+	if (on < 0) {
+		const char *e = getenv("PD_SUNZ");
+		on = !(e && e[0] == '0');
+	}
+#endif
+
+	return on;
+}
+
+extern struct artifact g_ArtifactLists[3][MAX_ARTIFACTS];
+
+void artifactsProbeEXT(u32 w1)
+{
+	extern s32 gfx_soft_depth_at(s32 x, s32 y);
+	static u16 saved[3][3 * 8];
+	static u8 hassaved[3];
+	const s32 list = w1 & 0xff;
+	const s32 phase = (w1 >> 8) & 0xff;
+	struct artifact *artifacts;
+	s32 n;
+	s32 i;
+
+	if (list >= 3) {
+		return;
+	}
+
+	artifacts = g_ArtifactLists[list];
+	n = envGetCurrent()->numsuns * 8;
+
+	if (n > 3 * 8) {
+		n = 3 * 8;
+	}
+
+	for (i = 0; i < n; i++) {
+		if (artifacts[i].type == ARTIFACTTYPE_CIRCLE) {
+			s32 depth = gfx_soft_depth_at(artifacts[i].screenx, artifacts[i].screeny);
+
+			if (phase == 0) {
+				saved[list][i] = depth;
+			} else {
+				if (hassaved[list] && saved[list][i] < depth) {
+					depth = saved[list][i];
+				}
+
+				artifacts[i].visiblelos = depth == 0xffff ? 0xfffc : 0;
+			}
+		}
+	}
+
+	hassaved[list] = phase == 0;
 }
 
 #endif
@@ -442,7 +522,21 @@ void artifactsCalculateGlaresForRoom(s32 roomnum)
 
 								if (index < MAX_ARTIFACTS) {
 #ifndef PLATFORM_N64
-									artifact->visiblelos = artifactTestLos(&spec, &g_BgRooms[roomnum].pos, xi, yi);
+									{
+										/* Miyoo: LOS tests are costly, so each light corner is
+										 * re-tested every 4th frame and the result reused between. */
+										static u8 loscache[4096];
+										static u8 losvalid[4096];
+										u32 key = ((g_Rooms[roomnum].gfxdata->lightsindex + i) * 4 + j) & 4095;
+										u32 losframe = g_Vars.lvframenum;
+										static s32 losoff = -1;
+										if (losoff < 0) { const char *e = getenv("PD_LOSCACHE"); losoff = e && *e == '0'; }
+										if (losoff || !losvalid[key] || ((key + losframe) & 3) == 0) {
+											loscache[key] = artifactTestLos(&spec, &g_BgRooms[roomnum].pos, xi, yi);
+											losvalid[key] = 1;
+										}
+										artifact->visiblelos = loscache[key];
+									}
 #endif
 									/**
 									 * the original game performs artifact depth comparison

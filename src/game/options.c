@@ -26,6 +26,13 @@ u16 var8008231cnb = 0x7fff;
 
 s32 optionsGetControlMode(s32 mpchrnum)
 {
+#ifdef PLATFORM_MIYOO
+	// the handheld layout (port/miyoo/input_miyoo.c) is built on the N64's 1.1 style; profiles and
+	// pd.ini from earlier builds may still say "PC" (dual analog, mouse look)
+	if (g_PlayerConfigsArray[mpchrnum].controlmode == CONTROLMODE_PC) {
+		return CONTROLMODE_11;
+	}
+#endif
 	return g_PlayerConfigsArray[mpchrnum].controlmode;
 }
 

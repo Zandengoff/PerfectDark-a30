@@ -61,11 +61,17 @@ struct challenge g_MpChallenges[] = {
 
 bool challengeIsAvailable(s32 challengeindex)
 {
+#ifdef PLATFORM_MIYOO
+	{ extern s32 g_MiyooUnlockAll; if (g_MiyooUnlockAll) return true; }
+#endif
 	return (g_MpChallenges[challengeindex].availability & 1) != 0;
 }
 
 bool challengeIsAvailableToPlayer(s32 chrnum, s32 challengeindex)
 {
+#ifdef PLATFORM_MIYOO
+	{ extern s32 g_MiyooUnlockAll; if (g_MiyooUnlockAll) return true; }
+#endif
 	if ((g_MpSetup.chrslots & (1 << chrnum)) == 0) {
 		return 0;
 	}
@@ -75,6 +81,9 @@ bool challengeIsAvailableToPlayer(s32 chrnum, s32 challengeindex)
 
 bool challengeIsAvailableToAnyPlayer(s32 challengeindex)
 {
+#ifdef PLATFORM_MIYOO
+	{ extern s32 g_MiyooUnlockAll; if (g_MiyooUnlockAll) return true; }
+#endif
 	return (g_MpChallenges[challengeindex].availability & (((g_MpSetup.chrslots & 0xf) << 1) | 1)) != 0;
 }
 
@@ -862,6 +871,9 @@ void challengeConsiderMarkingComplete(void)
 
 bool challengeIsFeatureUnlocked(s32 featurenum)
 {
+#ifdef PLATFORM_MIYOO
+	{ extern s32 g_MiyooUnlockAll; if (g_MiyooUnlockAll) return true; }
+#endif
 	if (featurenum == 0) {
 		return true;
 	}
@@ -871,6 +883,9 @@ bool challengeIsFeatureUnlocked(s32 featurenum)
 
 bool challengeIsFeatureUnlockedByPlayer(u32 numplayers, s32 featurenum)
 {
+#ifdef PLATFORM_MIYOO
+	{ extern s32 g_MiyooUnlockAll; if (g_MiyooUnlockAll) return true; }
+#endif
 	if (featurenum == 0) {
 		return true;
 	}

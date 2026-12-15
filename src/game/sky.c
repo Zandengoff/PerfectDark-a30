@@ -2518,6 +2518,11 @@ void skyCreateSunArtifact(struct artifact *artifact, s32 x, s32 y)
 		sunpos.x = env->suns[i].pos[0];
 		sunpos.y = env->suns[i].pos[1];
 		sunpos.z = env->suns[i].pos[2];
+#ifdef PLATFORM_MIYOO
+		if (artifactsSunZ()) {
+			artifact->visiblelos = 0; /* set from the depth buffer when the frame draws (artifactsProbeEXT) */
+		} else
+#endif
 		artifact->visiblelos = artifactTestLos(&sunpos, &zero, x, y) * 0xfffc;
 #endif
 		artifact->zbufptr = &g_ZbufPtr1[(s32)camGetScreenWidth() * y + x];

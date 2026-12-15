@@ -1,0 +1,5 @@
+/* Generated per A30 configure; states load only into the exact binary/build that
+ * wrote them (the reference kit's build stamp). */
+#include <stdint.h>
+
+const uint32_t port_build_stamp = 0x@A30_BUILD_STAMP@u;

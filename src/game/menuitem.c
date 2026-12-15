@@ -24,8 +24,11 @@
 #include "types.h"
 #ifndef PLATFORM_N64
 #include "input.h"
+#endif
+#if !defined(PLATFORM_N64) && !defined(PLATFORM_MIYOO)
 #define MENU_KEYBOARD_ROWS 6
 #else
+// the Miyoo has no keyboard: no TYPE WITH KEYBOARD row, the N64's name entry
 #define MENU_KEYBOARD_ROWS 5
 #endif
 

@@ -197,6 +197,7 @@
 #define G_RDPFLUSH_EXT               0x43
 #define G_CLEAR_DEPTH_EXT            0x44
 #define G_SETSUBPIXELOFFSET_EXT      0x45
+#define G_ARTPROBE_EXT               0x46 /* Miyoo: sample the depth under the sun artifacts (artifact.c) */
 
 /* G_EXTRAGEOMETRYMODE flags */
 
@@ -311,6 +312,14 @@
 #define gDPFlushEXT(pkt) gDPNoParam(pkt, G_RDPFLUSH_EXT)
 
 #define gDPClearDepthEXT(pkt) gDPNoParam(pkt, G_CLEAR_DEPTH_EXT)
+
+#define gDPArtifactProbeEXT(pkt, list, phase)                     \
+{                                                                 \
+    Gfx *_g = (Gfx*)(pkt);                                        \
+                                                                  \
+    _g->words.w0 = _SHIFTL(G_ARTPROBE_EXT, 24, 8);                \
+    _g->words.w1 = _SHIFTL((phase), 8, 8) | _SHIFTL((list), 0, 8); \
+}
 
 #undef gDPFillRectangleScaled
 #define gDPFillRectangleScaled(pkt, x1, y1, x2, y2) gDPFillRectangleEXT(pkt, (x1) * g_ScaleX, y1, (x2) * g_ScaleX, y2)

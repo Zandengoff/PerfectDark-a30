@@ -975,6 +975,9 @@ bool isStageDifficultyUnlocked(s32 stageindex, s32 difficulty)
 {
 	s32 s;
 	s32 d;
+#ifdef PLATFORM_MIYOO
+	{ extern s32 g_MiyooUnlockAll; if (g_MiyooUnlockAll) return true; }
+#endif
 
 	// Handle special missions
 	if (stageindex > SOLOSTAGEINDEX_SKEDARRUINS) {

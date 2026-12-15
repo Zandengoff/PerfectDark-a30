@@ -49,6 +49,9 @@ struct GfxWindowManagerAPI {
     void (*set_window_title)(const char *);
     int (*get_swap_interval)(void);
     bool (*set_swap_interval)(int);
+    /* Miyoo A30: Fast3D framebuffer 0 is this offscreen 640x480 FBO. */
+    uint32_t (*get_screen_framebuffer)(void);
+    uint32_t (*get_screen_texture)(void);
 };
 
 #endif

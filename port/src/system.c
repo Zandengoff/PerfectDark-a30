@@ -150,6 +150,15 @@ s32 sysArgGetInt(const char *arg, s32 defval)
 	return defval;
 }
 
+/* PD_FIXCLOCK=1 (tests): every frame counts as exactly one tick-rate step and the RNG seed is
+ * fixed, so qemu runs repeat frame for frame and builds can be compared byte for byte. */
+s32 sysFixClock(void)
+{
+	static s32 on = -1;
+	if (on < 0) { const char *e = getenv("PD_FIXCLOCK"); on = e && e[0] && e[0] != '0'; }
+	return on;
+}
+
 u64 sysGetMicroseconds(void)
 {
 	struct timeval tv;
@@ -209,7 +218,11 @@ void sysFatalError(const char *fmt, ...)
 	fflush(stdout);
 	fflush(stderr);
 
+#ifdef PLATFORM_MIYOO
+	{ extern void miyooFatalScreen(const char *msg); miyooFatalScreen(errmsg); }
+#else
 	SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Fatal error", errmsg, NULL);
+#endif
 
 	exit(1);
 }
@@ -217,7 +230,11 @@ void sysFatalError(const char *fmt, ...)
 void sysGetExecutablePath(char *outPath, const u32 outLen)
 {
 	// try asking SDL
+#ifdef PLATFORM_MIYOO
+	char *sdlPath = NULL;
+#else
 	char *sdlPath = SDL_GetBasePath();
+#endif
 
 	if (sdlPath && *sdlPath) {
 		// -1 to trim trailing slash
@@ -245,13 +262,19 @@ void sysGetExecutablePath(char *outPath, const u32 outLen)
 	}
 #endif
 
+#ifndef PLATFORM_MIYOO
 	SDL_free(sdlPath);
+#endif
 }
 
 void sysGetHomePath(char *outPath, const u32 outLen)
 {
 	// try asking SDL
+#ifdef PLATFORM_MIYOO
+	char *sdlPath = NULL;
+#else
 	char *sdlPath = SDL_GetPrefPath("", "perfectdark");
+#endif
 
 	if (sdlPath && *sdlPath) {
 		// -1 to trim trailing slash
@@ -275,26 +298,61 @@ void sysGetHomePath(char *outPath, const u32 outLen)
 	}
 #endif
 
+#ifndef PLATFORM_MIYOO
 	SDL_free(sdlPath);
+#endif
 }
+
+#ifdef PLATFORM_MIYOO
+// port/miyoo/pd_fixed.c: while romdataInit runs, the buffers it keeps come from a pool at a fixed address
+// (save states point into them); pool blocks are never freed.
+extern void *pdFixedPoolAlloc(size_t size);
+extern int pdFixedPoolOwns(const void *p);
+extern size_t pdFixedPoolSize(const void *p);
+extern void pdFixedPoolFree(void *p);
+#endif
 
 void *sysMemAlloc(const u32 size)
 {
+#ifdef PLATFORM_MIYOO
+	void *p = pdFixedPoolAlloc(size);
+	if (p) return p;
+#endif
 	return malloc(size);
 }
 
 void *sysMemZeroAlloc(const u32 size)
 {
+#ifdef PLATFORM_MIYOO
+	void *p = pdFixedPoolAlloc(size); // zeroed
+	if (p) return p;
+#endif
 	return calloc(1, size);
 }
 
 void *sysMemRealloc(void *ptr, const u32 newSize)
 {
+#ifdef PLATFORM_MIYOO
+	if (ptr && pdFixedPoolOwns(ptr)) {
+		const size_t old = pdFixedPoolSize(ptr);
+		void *p = pdFixedPoolAlloc(newSize);
+		if (!p) p = malloc(newSize);
+		if (p) memcpy(p, ptr, old < newSize ? old : newSize);
+		return p;
+	}
+	if (!ptr) return sysMemAlloc(newSize);
+#endif
 	return realloc(ptr, newSize);
 }
 
 void sysMemFree(void *ptr)
 {
+#ifdef PLATFORM_MIYOO
+	if (pdFixedPoolOwns(ptr)) {
+		pdFixedPoolFree(ptr);
+		return;
+	}
+#endif
 	free(ptr);
 }
 

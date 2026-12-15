@@ -34,6 +34,7 @@ endif()
 
 set(ROMID "ntsc-final" CACHE STRING "Which ROM to build an executable for: ntsc-final, pal-final or jpn-final")
 option(FORCE_CROSSCOMPILE "Force cross compiling" NO)
+option(MIYOO_A30 "Build for the Miyoo A30 (SDL2 mali + GLES2)" NO)
 
 # Determine target arch
 
@@ -161,6 +162,14 @@ include_directories("${CMAKE_BINARY_DIR}/src/generated/${ROMID}")
 include_directories("${CMAKE_SOURCE_DIR}/src/lib/ultra/audio")
 include_directories("${CMAKE_SOURCE_DIR}/port/include")
 include_directories("${CMAKE_BINARY_DIR}/port/include")
+if(MIYOO_A30)
+  # Headers generated on the host by tools/gen_headers.sh (the cross-build
+  # image deliberately has no Python).
+  include_directories("${CMAKE_SOURCE_DIR}/src/generated/${ROMID}")
+  include_directories("${CMAKE_SOURCE_DIR}/port/miyoo")
+  include_directories("${CMAKE_SOURCE_DIR}/port/miyoo/kit")
+  include_directories("${CMAKE_SOURCE_DIR}/port/a30")
+endif()
 
 # Set Release optimization to -Og until I fix the -O2 issues
 if(NOT (CMAKE_BUILD_TYPE STREQUAL "Debug"))
@@ -210,20 +219,29 @@ endif()
 
 set(LIBS )
 
+# Miyoo A30 dependency paths must be in place before find_package() below.
+if(MIYOO_A30)
+  include(cmake/miyooa30-deps.cmake)
+endif()
+
 # SDL2
-find_package(SDL2 REQUIRED)
-if(NINTENDO_SWITCH)
-  if(NOT SDL2_LIBRARY OR NOT SDL2_INCLUDE_DIR)
-    # sometimes FindSDL2 just wants us to suffer and does not set these
-    set(SDL2_LIBRARY "SDL2")
-    set(SDL2_INCLUDE_DIR "${DEVKITPRO}/portlibs/switch/include/SDL2")
+if(NOT MIYOO_A30)
+  find_package(SDL2 REQUIRED)
+  if(NINTENDO_SWITCH)
+    if(NOT SDL2_LIBRARY OR NOT SDL2_INCLUDE_DIR)
+      # sometimes FindSDL2 just wants us to suffer and does not set these
+      set(SDL2_LIBRARY "SDL2")
+      set(SDL2_INCLUDE_DIR "${DEVKITPRO}/portlibs/switch/include/SDL2")
+    endif()
   endif()
 endif()
 include_directories(SYSTEM "${SDL2_INCLUDE_DIR}")
 list(APPEND LIBS "${SDL2_LIBRARY}")
 
 # ZLib
-find_package(ZLIB REQUIRED)
+if(NOT MIYOO_A30)
+  find_package(ZLIB REQUIRED)
+endif()
 if(ZLIB_INCLUDE_DIR)
   include_directories(SYSTEM "${ZLIB_INCLUDE_DIR}")
 endif()
@@ -257,8 +275,29 @@ list(APPEND LIBS "${EXTRA_LIBRARIES}")
 
 # Sources
 
-file(GLOB_RECURSE SRC_PORT "${CMAKE_SOURCE_DIR}/port/*.c")
-file(GLOB_RECURSE SRC_PORT_CXX "${CMAKE_SOURCE_DIR}/port/*.cpp")
+if(MIYOO_A30)
+  # The A30 replaces the desktop SDL2 input/video/audio layer with its own
+  # handheld files, but keeps the Fast3D renderer (ported to GLES2).
+  file(GLOB_RECURSE SRC_PORT "${CMAKE_SOURCE_DIR}/port/src/*.c")
+  list(FILTER SRC_PORT EXCLUDE REGEX "/port/src/(input|audio)\\.c$")
+  list(APPEND SRC_PORT "${CMAKE_SOURCE_DIR}/port/fast3d/glad/glad.c")
+  file(GLOB_RECURSE SRC_PORT_CXX "${CMAKE_SOURCE_DIR}/port/fast3d/*.cpp")
+  file(GLOB SRC_A30 "${CMAKE_SOURCE_DIR}/port/a30/*.c")
+  file(GLOB SRC_MIYOO "${CMAKE_SOURCE_DIR}/port/miyoo/*.c")
+  list(FILTER SRC_MIYOO EXCLUDE REGEX "/port/miyoo/video_miyoo\\.c$")
+  file(GLOB SRC_MIYOO_KIT "${CMAKE_SOURCE_DIR}/port/miyoo/kit/*.c")
+  # A fresh stamp per configure: old save states are rejected rather than
+  # loaded into a binary with a different layout.
+  string(RANDOM LENGTH 8 ALPHABET 0123456789abcdef A30_BUILD_STAMP)
+  configure_file("${CMAKE_SOURCE_DIR}/port/a30/build_stamp.c.in"
+                 "${CMAKE_BINARY_DIR}/a30_build_stamp.c" @ONLY)
+  set(SRC_A30_PLATFORM ${SRC_A30} ${SRC_MIYOO} ${SRC_MIYOO_KIT}
+      "${CMAKE_BINARY_DIR}/a30_build_stamp.c")
+else()
+  file(GLOB_RECURSE SRC_PORT "${CMAKE_SOURCE_DIR}/port/*.c")
+  file(GLOB_RECURSE SRC_PORT_CXX "${CMAKE_SOURCE_DIR}/port/*.cpp")
+  set(SRC_A30_PLATFORM "")
+endif()
 
 file(GLOB_RECURSE SRC_GAME "${CMAKE_SOURCE_DIR}/src/game/*.c")
 
@@ -316,6 +355,7 @@ set(SRC
   ${SRC_GAME}
   ${SRC_PORT}
   ${SRC_PORT_CXX}
+  ${SRC_A30_PLATFORM}
   ${SRC_LIB_MP3}
   ${SRC_LIB_NAUDIO}
   ${SRC_LIB_ULTRA_AUDIO}
@@ -329,21 +369,46 @@ endif()
 
 # Asset files
 
-generate_asset_headers("lang/" "${CMAKE_SOURCE_DIR}/tools/assetmgr/mklang" "en" JSON_HEADERS)
-generate_asset_headers("pads/" "${CMAKE_SOURCE_DIR}/tools/assetmgr/mkpads" "" JSON_HEADERS)
-generate_asset_headers("tiles/" "${CMAKE_SOURCE_DIR}/tools/assetmgr/mktiles" "" JSON_HEADERS)
-generate_asset_headers("animations.json" "${CMAKE_SOURCE_DIR}/tools/assetmgr/mkanims" "" JSON_HEADERS)
-generate_asset_headers("sequences.json" "${CMAKE_SOURCE_DIR}/tools/assetmgr/mksequences" "" JSON_HEADERS)
-generate_asset_headers("textures.json" "${CMAKE_SOURCE_DIR}/tools/assetmgr/mktextures" "" JSON_HEADERS)
+if(MIYOO_A30)
+  # The cross-build image has no Python; tools/gen_headers.sh runs on the host
+  # before a30/build.sh enters the container.
+  if(NOT EXISTS "${CMAKE_SOURCE_DIR}/src/generated/${ROMID}/textures.h")
+    message(FATAL_ERROR
+      "Miyoo A30: src/generated/${ROMID}/textures.h is missing. Run tools/gen_headers.sh first.")
+  endif()
+  add_custom_target(pd_headers ALL)
+else()
+  generate_asset_headers("lang/" "${CMAKE_SOURCE_DIR}/tools/assetmgr/mklang" "en" JSON_HEADERS)
+  generate_asset_headers("pads/" "${CMAKE_SOURCE_DIR}/tools/assetmgr/mkpads" "" JSON_HEADERS)
+  generate_asset_headers("tiles/" "${CMAKE_SOURCE_DIR}/tools/assetmgr/mktiles" "" JSON_HEADERS)
+  generate_asset_headers("animations.json" "${CMAKE_SOURCE_DIR}/tools/assetmgr/mkanims" "" JSON_HEADERS)
+  generate_asset_headers("sequences.json" "${CMAKE_SOURCE_DIR}/tools/assetmgr/mksequences" "" JSON_HEADERS)
+  generate_asset_headers("textures.json" "${CMAKE_SOURCE_DIR}/tools/assetmgr/mktextures" "" JSON_HEADERS)
 
-add_custom_target(pd_headers ALL DEPENDS ${JSON_HEADERS})
+  add_custom_target(pd_headers ALL DEPENDS ${JSON_HEADERS})
+endif()
 
 # Game target
 
-set(BIN_NAME "pd${BIN_REGION}.${TARGET_ARCH}")
+if(MIYOO_A30)
+  set(BIN_NAME "pd")
+else()
+  set(BIN_NAME "pd${BIN_REGION}.${TARGET_ARCH}")
+endif()
 add_executable(pd ${SRC})
 add_dependencies(pd pd_headers)
 target_link_libraries(pd ${LIBS})
+
+if(MIYOO_A30)
+  # The handheld save-state/kit code expects the fixed non-PIE link layout.
+  target_link_options(pd PRIVATE
+    -Wl,--defsym=_ftext=0
+    -Wl,--defsym=_fbss=0
+    -Wl,--defsym=__assets_start=0
+    -Wl,--defsym=__assets_end=0
+    -Wl,-Map=${CMAKE_BINARY_DIR}/pd.map
+  )
+endif()
 set_target_properties(pd PROPERTIES OUTPUT_NAME "${BIN_NAME}")
 if(WIN32)
   set_target_properties(pd PROPERTIES WIN32_EXECUTABLE TRUE)

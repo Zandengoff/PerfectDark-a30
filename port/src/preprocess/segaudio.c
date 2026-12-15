@@ -68,10 +68,15 @@ struct n64_bankfile {
 	u32 bankArray[1]; // ptr to struct n64_bank
 };
 
+// host structs are written back to back: keep each one aligned so 32-bit ARM's ldm/ldrd on them
+// does not fault (x86 does not care)
+#define AL_ALIGN_DST(pos) (((pos) + 7) & ~7u)
+
 // only proceeds to convert the next item if it's not already converted
 #define AL_NEXT_ITEM(field, func) { \
 	struct ptrmarker *marker = ptrFind(srcpos); \
 	if (marker == NULL) { \
+		dstpos = AL_ALIGN_DST(dstpos); \
 		field = (void *)(uintptr_t)(dstpos); \
 		ptrAdd(srcpos, (uintptr_t)(field)); \
 		dstpos = func(dst, dstpos, src, srcpos); \
@@ -305,6 +310,7 @@ static u32 convertAudioBankFile(u8 *dst, u8 *src)
 	u32 dstpos = sizeof(ALBankFile) + sizeof(uintptr_t) * (bankCount - 1);
 
 	for (int i = 0; i < bankCount; i++) {
+		dstpos = AL_ALIGN_DST(dstpos);
 		host_bankfile->bankArray[i] = (void *)(uintptr_t)(dstpos);
 		u32 srcpos = PD_BE32(n64_bankfile->bankArray[i]);
 		dstpos = convertAudioBank(dst, dstpos, src, srcpos);

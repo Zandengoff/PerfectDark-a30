@@ -26,3 +26,11 @@ tools/mkrom/mkrom
 CppProperties.json
 .idea
 cmake-build-debug
+
+# Miyoo A30
+*.z64
+*.n64
+*.v64
+/dist/a30
+/PerfectDark-A30.zip
+/PerfectDark-A30-src.zip
