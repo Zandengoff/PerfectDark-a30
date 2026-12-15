@@ -1,10 +1,9 @@
 # ============================================================================
 # Miyoo A30 dependency setup for the Perfect Dark PC port.
 #
-# Included from the top-level CMakeLists when -DMIYOO_A30=ON.  The actual
-# toolchain file lives outside the repository in the A30 build tree (mounted
-# at /a30build inside the container); this file only points CMake at the A30
-# root filesystem and the Khronos headers exported alongside it.
+# Included from the top-level CMakeLists when -DMIYOO_A30=ON.  The toolchain
+# file is a30/toolchain-a30.cmake; this file only points CMake at the A30
+# root filesystem and the vendored Khronos headers in a30/include.
 # ============================================================================
 
 if(NOT MIYOO_A30)
@@ -18,11 +17,11 @@ set(A30_GLIBDIR "${A30_SYSROOT}/usr/lib" CACHE PATH "A30 GLES/EGL libraries")
 set(A30_SDL2_INCLUDE_DIR "/workspace/SDL2-2.26.1/include" CACHE PATH "SDL2 headers")
 set(A30_SDL2_LIBRARY "${A30_LIBDIR}/libSDL2-2.0.so.0" CACHE FILEPATH "SDL2 runtime library")
 
-# Khronos GLES2/EGL/KHR headers were exported next to this tree and are mounted
-# at /a30build/include in the build container.
-set(A30_KHRONOS_INCLUDE "/a30build/include" CACHE PATH "Khronos EGL/GLES2/KHR headers")
+# Khronos EGL/GLES2/GLES3/KHR headers are vendored in a30/include so a normal
+# clone builds without the external a30build tree.
+set(A30_KHRONOS_INCLUDE "${CMAKE_CURRENT_LIST_DIR}/../a30/include" CACHE PATH "Khronos EGL/GLES2/KHR headers")
 if(NOT EXISTS "${A30_KHRONOS_INCLUDE}/GLES2/gl2.h")
-    set(A30_KHRONOS_INCLUDE "${CMAKE_CURRENT_LIST_DIR}/../a30build/include")
+    set(A30_KHRONOS_INCLUDE "/a30build/include")
 endif()
 if(NOT EXISTS "${A30_GLIBDIR}/libGLESv2.so.2")
     message(FATAL_ERROR "Miyoo A30: GLESv2 library not found at ${A30_GLIBDIR}")

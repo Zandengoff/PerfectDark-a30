@@ -31,6 +31,9 @@ cmake-build-debug
 *.z64
 *.n64
 *.v64
+*.stripped
+pd.map
 /dist/a30
 /PerfectDark-A30.zip
 /PerfectDark-A30-src.zip
+/a30/ubuntu24/
