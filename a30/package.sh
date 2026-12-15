@@ -2,7 +2,7 @@
 # Package the A30 build into the A30PORTS layout.
 #
 #   sh a30/package.sh                 # ROM-free package
-#   sh a30/package.sh baserom.z64     # also put your ROM in PerfectDark/rom.z64
+#   sh a30/package.sh baserom.z64     # also put your ROM in Perfect Dark/rom.z64
 #
 # Result: dist/a30/ (the layout) and PerfectDark-A30.zip.
 set -e
@@ -13,14 +13,14 @@ BIN=build/a30/pd
 [ -f "$BIN" ] || { echo "ERROR: $BIN is missing; run sh a30/build.sh first" >&2; exit 1; }
 
 DIST=dist/a30
-GAME="$DIST/PerfectDark"
+GAME="$DIST/Perfect Dark"
 rm -rf "$DIST"
 mkdir -p "$GAME/data"
 
 cp "$BIN" "$GAME/pd"
 chmod 755 "$GAME/pd"
-cp a30/PerfectDark.sh "$DIST/PerfectDark.sh"
-chmod 755 "$DIST/PerfectDark.sh"
+cp "a30/Perfect Dark.sh" "$DIST/Perfect Dark.sh"
+chmod 755 "$DIST/Perfect Dark.sh"
 cp a30/README.txt "$DIST/README.txt"
 chmod 644 "$DIST/README.txt"
 if [ -n "$ROM" ]; then

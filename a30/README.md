@@ -13,7 +13,7 @@ reproduce the A30 build are in this directory.
 | --- | --- |
 | `build.sh` | Configures and builds inside the `a30-toolchain` image, strips to `pd.stripped` and copies it to `build/a30/pd` |
 | `package.sh` | Packages `dist/a30/` and `PerfectDark-A30.zip` in the A30PORTS layout |
-| `PerfectDark.sh` | Launcher packaged as `PerfectDark.sh` |
+| `Perfect Dark.sh` | Launcher packaged as `Perfect Dark.sh` (the spruceOS menu entry) |
 | `README.txt` | Release README packaged into the zip |
 | `toolchain-a30.cmake` | GCC 13.3 ARM hard-float toolchain (C++20, static libstdc++/libgcc, `--gc-sections`) |
 | `include/` | Vendored Khronos EGL/GLES2/GLES3/KHR headers |
@@ -65,16 +65,16 @@ not depend on a host `libstdc++.so.6`.
 
 ```sh
 sh a30/package.sh                   # ROM-free package
-sh a30/package.sh baserom.z64       # also put your ROM in PerfectDark/rom.z64
+sh a30/package.sh baserom.z64       # also put your ROM in Perfect Dark/rom.z64
 ```
 
 This creates `dist/a30/` and `PerfectDark-A30.zip` with the layout:
 
 ```
 A30PORTS/
-  PerfectDark.sh
+  Perfect Dark.sh
   README.txt
-  PerfectDark/
+  Perfect Dark/
     pd
     data/
 ```
@@ -90,13 +90,18 @@ from **Games → Ports**. The port needs **Perfect Dark (USA) Rev 1 (v1.1)**:
 - SHA1 `af8788ac4d1a57260eae9c53ffe851fcf2a3319b`
 - 32 MB, any byte order (`.z64`, `.v64`, `.n64`)
 
-Put the ROM in `PerfectDark/rom.z64`, or anywhere on the card down to two
+Put the ROM in `Perfect Dark/rom.z64`, or anywhere on the card down to two
 folders deep (the root, `Roms/`, `Roms/N64/`, ...). On the first start the
 port checks the ROM and writes a `.z64` copy to
-`PerfectDark/data/perfectdark.z64`; a `rom.z64` in the game folder is checked
+`Perfect Dark/data/perfectdark.z64`; a `rom.z64` in the game folder is checked
 once and used where it is. The screen shows progress and reports why a dump
-is refused. Put a file named `rebuild` in `PerfectDark/data/` to search and
+is refused. Put a file named `rebuild` in `Perfect Dark/data/` to search and
 copy again on the next start.
+
+The first run also publishes the title wordmark from the ROM as
+`A30PORTS/Imgs/Perfect Dark.png` and `.qoi`, which spruceOS shows for the
+**Perfect Dark** menu entry. Delete those files to have the next launch
+extract them again.
 
 See the top-level [`README.md`](../README.md) for the full controls and menu
 reference.

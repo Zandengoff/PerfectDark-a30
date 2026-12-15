@@ -1,8 +1,8 @@
 #!/bin/sh
 # Perfect Dark - Miyoo A30 (spruceOS), A30PORTS layout.
 # Extract this folder into /mnt/SDCARD/Roms/A30PORTS/ so that this script and
-# the PerfectDark folder sit together; launch it from Games -> Ports.
-GAME_DIR="$(CDPATH= cd -- "$(dirname "$0")" && pwd)/PerfectDark"
+# the Perfect Dark folder sit together; launch it from Games -> Ports.
+GAME_DIR="$(CDPATH= cd -- "$(dirname "$0")" && pwd)/Perfect Dark"
 cd "$GAME_DIR" || exit 1
 export HOME="$GAME_DIR"
 export LD_LIBRARY_PATH="/usr/miyoo/lib:/usr/miyoo/lib/sdl2:/usr/lib:$GAME_DIR/lib:$LD_LIBRARY_PATH"

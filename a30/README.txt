@@ -9,13 +9,13 @@ Install (spruceOS):
 
    After extracting you should have:
 
-       /mnt/SDCARD/Roms/A30PORTS/PerfectDark.sh
-       /mnt/SDCARD/Roms/A30PORTS/PerfectDark/pd
+       /mnt/SDCARD/Roms/A30PORTS/Perfect Dark.sh
+       /mnt/SDCARD/Roms/A30PORTS/Perfect Dark/pd
 
 2. Put your own Perfect Dark ROM anywhere on the SD card (the game's folder is
    easiest), or as:
 
-       /mnt/SDCARD/Roms/A30PORTS/PerfectDark/rom.z64
+       /mnt/SDCARD/Roms/A30PORTS/Perfect Dark/rom.z64
 
    This build needs Perfect Dark (USA) Rev 1 (version 1.1), SHA-1
    af8788ac4d1a57260eae9c53ffe851fcf2a3319b. Any byte order (.z64, .v64 or
@@ -23,6 +23,9 @@ Install (spruceOS):
    ROMs found on the card are checked and copied to data/perfectdark.z64.
 
 3. Launch Perfect Dark from Games -> Ports.
+
+   The first run also writes Imgs/Perfect Dark.png (and .qoi) next to the game
+   folder from the title image in your ROM, for the spruceOS menu entry.
 
 Controls:
 
@@ -54,6 +57,6 @@ before the device sleeps.
 
 Logs:
 
-  PerfectDark/data/console.log (the last run), console.1.log / console.2.log.
+  Perfect Dark/data/console.log (the last run), console.1.log / console.2.log.
 
 No game data is included in this package. You need your own ROM.

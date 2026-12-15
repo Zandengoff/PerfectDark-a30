@@ -1,7 +1,7 @@
 /* pd_card.c: the player's Perfect Dark ROM, found and checked before the game maps it (romdata.c
  * romdataInit). The GoldenEye port's hh_card.c, for Perfect Dark.
  *
- * Everything this keeps is in the save folder (--savedir; on the Miyoo Mini App/PerfectDark/data):
+ * Everything this keeps is in the save folder (--savedir; on the A30 Perfect Dark/data):
  *   perfectdark.z64  the player's ROM in z64 order, written once from the dump found on the card
  *                    (not needed with a rom.z64 in the game's folder)
  *   rom_check.ok     "<size> <time> <sha1>" of the game folder's rom.z64 whose SHA-1 checked out
@@ -655,7 +655,7 @@ static void card_work(void)
     }
     if (!found) {
         printf("FATAL: no Perfect Dark (USA) (Rev 1) ROM found. Copy your dump (.z64, .n64 or .v64) anywhere on the\n"
-               "card (App/PerfectDark/, Roms/ and its folders, or up to two folders deep), and start again.\n");
+               "card (Perfect Dark/, Roms/ and its folders, or up to two folders deep), and start again.\n");
         if (sReject != NULL)
             card_fail(sRejectName, "This Perfect Dark ROM can't be used.", sReject, "This port needs the USA Rev 1 ROM.");
         if (sLocalReject != NULL)
@@ -738,7 +738,7 @@ const char *pdCardRom(void)
     }
     if (!rom[0]) {
         printf("[card] the ROM check stopped (status 0x%x)\n", status);
-        pd_romscreen_fail(NULL, "The ROM check stopped.", "See App/PerfectDark/data/console.log.", NULL);
+        pd_romscreen_fail(NULL, "The ROM check stopped.", "See Perfect Dark/data/console.log.", NULL);
     }
     pd_romscreen_finish();
     return rom;

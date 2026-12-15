@@ -52,6 +52,9 @@ and console builds live here: **https://github.com/perfect-dark-pc-port/perfect_
 - ROM discovery and SHA-1 validation with on-screen progress and error
   screens; finds any `.z64`/`.v64`/`.n64` named Perfect Dark (USA) Rev 1 on
   the card and saves a `.z64` copy in `data/perfectdark.z64`.
+- The first run extracts the game's title wordmark from the ROM and publishes
+  it as `Imgs/Perfect Dark.png` / `.qoi` for the spruceOS **Perfect Dark**
+  menu entry.
 - Safe EEPROM writes (temp file, fsync, rename) and copy-on-write ROM mapping
   to keep memory use down.
 - Resampled audio output for the A30's ALSA device, with buffering, declick,
@@ -77,7 +80,7 @@ Technical notes and current status: [`docs/A30.md`](docs/A30.md)
 1. Download `PerfectDark-A30.zip` from this repository's Releases.
 2. Extract it into `/mnt/SDCARD/Roms/A30PORTS/`.
 3. Put your supported Perfect Dark ROM on the SD card, either as
-   `PerfectDark/rom.z64` or anywhere the ROM search can find it (the root,
+   `Perfect Dark/rom.z64` or anywhere the ROM search can find it (the root,
    `Roms/`, `Roms/N64/`, or up to two folders deep).
 4. Launch **Perfect Dark** from **Games → Ports**.
 
@@ -85,8 +88,11 @@ Expected layout:
 
 ```
 A30PORTS/
-  PerfectDark.sh
-  PerfectDark/
+  Perfect Dark.sh
+  Imgs/
+    Perfect Dark.png   # created on first run from the ROM
+    Perfect Dark.qoi
+  Perfect Dark/
     pd
     rom.z64        # optional; supplied by you
     data/          # created on first start

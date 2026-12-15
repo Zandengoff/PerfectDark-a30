@@ -41,6 +41,11 @@ docker image inspect "${IMAGE}" >/dev/null 2>&1 || {
 [ -d src/assets/ntsc-final ] || { echo "missing src/assets/ntsc-final" >&2; exit 1; }
 ./tools/gen_headers.sh
 
+if [ -d "${BUILD_DIR}" ] && grep -Rqs '/a30build/' "${BUILD_DIR}/CMakeCache.txt" "${BUILD_DIR}/CMakeFiles" 2>/dev/null; then
+    echo "removing stale A30 build cache (external a30build paths)"
+    rm -rf "${BUILD_DIR}"
+fi
+
 mkdir -p "${BUILD_DIR}"
 
 echo "Perfect Dark Miyoo A30 build"

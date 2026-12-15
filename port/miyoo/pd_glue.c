@@ -163,7 +163,7 @@ void hh_crash_handler_chain(int sig, siginfo_t *si, void *ucv)
 	raise(sig);
 }
 
-/* stdout goes to App/PerfectDark/data/console.log (launch.sh): one line at a time, so a crash
+/* stdout goes to Perfect Dark/data/console.log (launch): one line at a time, so a crash
  * loses nothing. */
 __attribute__((constructor)) static void pdLineBuffered(void)
 {

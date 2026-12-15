@@ -103,6 +103,7 @@ static void cleanup(void)
 #include <sys/personality.h>
 #include <unistd.h>
 #include "kit/savestate.h"
+extern void pd_menuicon_ensure(void);
 #endif
 
 int main(int argc, const char **argv)
@@ -132,6 +133,11 @@ int main(int argc, const char **argv)
 	inputInit();
 	audioInit();
 	romdataInit();
+#ifdef PLATFORM_MIYOO
+	// Publish the title wordmark as spruceOS menu artwork (from the ROM's
+	// PpdtwoZ model) before the game's heap is set up.
+	pd_menuicon_ensure();
+#endif
 
 	g_ValidGbcRomFound = romdataCheckGbcRom();
 
