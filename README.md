@@ -10,7 +10,7 @@ and console builds live here: **https://github.com/perfect-dark-pc-port/perfect_
 > **AI Disclosure — this is a heavily AI-assisted fork.**
 >
 > The A30 platform integration, the build system and toolchain plumbing, the
-> GLES2 Fast3D renderer changes, the handheld kit and device menu, the ROM
+> Fast3D renderer changes, the handheld kit and device menu, the ROM
 > discovery and save-state work, much of the port-specific C/C++ code, and
 > this documentation were produced largely with AI coding agents under human
 > direction, review, and hardware testing.
@@ -36,14 +36,6 @@ and console builds live here: **https://github.com/perfect-dark-pc-port/perfect_
 
 ## A30 port features
 
-- 640×480 virtual framebuffer rendered and rotated into the A30's 480×640
-  panel, with a GLES2 path for the Mali-400.
-- Verified depth/stencil screen framebuffer with a fallback to separate depth
-  and stencil renderbuffers when the packed attachment silently fails on the
-  Mali driver.
-- GLSL ES 1.00 shader path (CPU-supplied texture sizes, shader-side texture
-  flips) and camspy lens screen copies via `glCopyTexSubImage2D` because the
-  Mali-400 has no `glBlitFramebuffer`.
 - In-game menu (**HOME / MENU**): RESUME, SAVE STATE, LOAD STATE, CONTROLS,
   EXIT GAME, with nine save-state slots plus the auto save.
 - Persisted controller remapping tailored to the A30 (`data/controls.cfg`).
@@ -159,11 +151,9 @@ The PC port's source is built in place; the A30 target is selected with
 
 ## Known limitations
 
-- The Mali-400 is OpenGL ES 2.0 only. Framebuffer-copy effects are limited:
-  the pause-menu backdrop blur is not reproduced (drawn black), and MSAA is
-  effectively disabled.
 - This is a work-in-progress port; expect rough edges and verify behaviour on
-  your own device.
+  your own device. Graphics details and limitations are in
+  [`docs/A30.md`](docs/A30.md#rendering).
 
 ## Upstream and credits
 
