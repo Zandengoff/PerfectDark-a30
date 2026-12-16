@@ -77,7 +77,8 @@ Technical notes and current status: [`docs/A30.md`](docs/A30.md)
 | Size | 32 MB (33,554,432 bytes) |
 | Format | `.z64`, `.v64` or `.n64` (any byte order) |
 
-1. Download `PerfectDark-A30.zip` from this repository's Releases.
+1. Download `PerfectDark-A30.zip` from this repository's
+   [Releases](https://github.com/Zandengoff/PerfectDark-a30/releases).
 2. Extract it into `/mnt/SDCARD/Roms/A30PORTS/`.
 3. Put your supported Perfect Dark ROM on the SD card, either as
    `Perfect Dark/rom.z64` or anywhere the ROM search can find it (the root,
