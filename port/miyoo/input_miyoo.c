@@ -80,10 +80,10 @@ void controller_handheld_key(int sym, int down)
 	case SDLK_LCTRL: k = MK_B; break;
 	case SDLK_LSHIFT: k = MK_X; break;
 	case SDLK_LALT: k = MK_Y; break;
-	case SDLK_e: k = MK_L1; break;
-	case SDLK_t: k = MK_R1; break;
-	case SDLK_TAB: k = MK_L2; break;
-	case SDLK_BACKSPACE: k = MK_R2; break;
+	case SDLK_e: k = MK_L2; break;        /* physical L2 */
+	case SDLK_t: k = MK_R2; break;        /* physical R2 */
+	case SDLK_TAB: k = MK_L1; break;      /* physical L1 */
+	case SDLK_BACKSPACE: k = MK_R1; break; /* physical R1 */
 	case SDLK_RETURN: k = MK_START; break;
 	case SDLK_RCTRL: k = MK_SELECT; break;
 	}
@@ -97,10 +97,10 @@ void controller_handheld_key(int sym, int down)
 	case 306: k = MK_B; break;         /* SDLK_LCTRL */
 	case 304: k = MK_X; break;         /* SDLK_LSHIFT */
 	case 308: k = MK_Y; break;         /* SDLK_LALT */
-	case 101: k = MK_L1; break;        /* SDLK_e */
-	case 116: k = MK_R1; break;        /* SDLK_t */
-	case 9: k = MK_L2; break;          /* SDLK_TAB */
-	case 8: k = MK_R2; break;          /* SDLK_BACKSPACE */
+	case 101: k = MK_L2; break;        /* SDLK_e: physical L2 */
+	case 116: k = MK_R2; break;        /* SDLK_t: physical R2 */
+	case 9: k = MK_L1; break;          /* SDLK_TAB: physical L1 */
+	case 8: k = MK_R1; break;          /* SDLK_BACKSPACE: physical R1 */
 	case 13: k = MK_START; break;      /* SDLK_RETURN */
 	case 305: k = MK_SELECT; break;    /* SDLK_RCTRL */
 	}

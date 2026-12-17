@@ -30,11 +30,11 @@ extern void MIYOO_REMAP_LOG(const char *fmt, ...);
 #endif
 
 /* The Miyoo's key syms, by MB_*: SDL 1.2's numbers on the Mini family, SDL2's keycodes on the A30
- * (its pad arrives as keyboard events: A=Space, B=LCtrl, X=LShift, Y=LAlt, L1=E, R1=T, L2=Tab,
- * R2=Backspace, SELECT=RCtrl, START=Return, MENU=Esc). */
+ * (its pad arrives as keyboard events: A=Space, B=LCtrl, X=LShift, Y=LAlt, L1=Tab, R1=Backspace,
+ * L2=E, R2=T, SELECT=RCtrl, START=Return, MENU=Esc). */
 #if defined(TARGET_A30)
 static const int kSym[MB_REMAPPABLE + 1] = { 0, SDLK_SPACE, SDLK_LCTRL, SDLK_LSHIFT, SDLK_LALT,
-                                             SDLK_e, SDLK_TAB, SDLK_t, SDLK_BACKSPACE, SDLK_RETURN, SDLK_RCTRL };
+                                             SDLK_TAB, SDLK_e, SDLK_BACKSPACE, SDLK_t, SDLK_RETURN, SDLK_RCTRL };
 #define SYM_MENU SDLK_ESCAPE
 #define SYM_UP SDLK_UP
 #define SYM_DOWN SDLK_DOWN
@@ -44,7 +44,7 @@ static const int kSym[MB_REMAPPABLE + 1] = { 0, SDLK_SPACE, SDLK_LCTRL, SDLK_LSH
 #define SYM_B SDLK_LCTRL
 #define SYM_START SDLK_RETURN
 #else
-static const int kSym[MB_REMAPPABLE + 1] = { 0, 32, 306, 304, 308, 101, 9, 116, 8, 13, 305 };
+static const int kSym[MB_REMAPPABLE + 1] = { 0, 32, 306, 304, 308, 9, 101, 8, 116, 13, 305 };
 #define SYM_MENU 27
 #define SYM_UP 273
 #define SYM_DOWN 274
